@@ -1,0 +1,13 @@
+flowchart TD
+    O([Objective]) --> M[Main task · mother session<br/>owns PLAN.md]
+    M --> S1[Sub task 1 · parallel]
+    M --> S2[Sub task 2 · in sequence, after 1]
+    S1 --> U11["[group] 1.1 · own session"]
+    S1 --> U12["[group] 1.2 · own session"]
+    S2 --> U21["[group] 2.1 hidden unit · own session"]
+    S2 --> U22["[group] 2.2 · own session"]
+    U11 & U12 & U21 & U22 -. "read only their card" .-> C[(PLAN.md + unit cards)]
+    U12 -- "NEEDS_INPUT" --> IN{{Inbox: all questions<br/>asked together}}
+    U21 -- "NEEDS_INPUT" --> IN
+    IN -- "your answers" --> U12
+    IN -- "your answers" --> U21

@@ -1,0 +1,10 @@
+flowchart LR
+    U([You: an idea or objective]) --> PP[project-prep<br/>plan the project]
+    U --> OS[objective-sessions<br/>split and run the work]
+    PP -- "build mode, sessions run style" --> OS
+    OS -- "new project? plan it first" --> PP
+    PP -- "UI projects" --> UI[ui-pipeline<br/>design and build screens]
+    OS -- "each unit" --> W[Unit sessions or subagents<br/>builder · designer · tester]
+    W --> R[Code, docs and results]
+    R --> SC[session-closeout<br/>handoff note and board]
+    PP -. "board format" .-> SC

@@ -10,7 +10,7 @@ Build budget: **<Lean | Balanced | Thorough>** · Run style: **<sessions | subag
 ## Run style
 - **sessions** (the default for Balanced and Thorough): run the phase through the **`objective-sessions`** skill.
   - The phase is the main task, and the group is `<project>-p<N>`.
-  - Each PLAN task, plus the hidden units the architect added, is a unit. Each unit gets its own background session, named `[<project>-p<N>] <id> <slug>` and launched with `--agent builder` (or `designer`) on `claude-opus-5-5`.
+  - **Related tasks in the same area share one session.** Each PLAN task, plus the hidden units the architect added, is a unit on that session's checklist. A task gets its own session only when it's big and can run in parallel, needs a different role (for example `designer`), or is high risk. Sessions are named `[<project>-p<N>] <n> <slug> (<first>–<last>)` and launched with `--agent builder` (or `designer`) on `claude-opus-5-5`. Aim for 2 to 6 sessions per phase.
   - That skill's launch, wait and collect steps replace the subagent calls in loop step 3.1 and 3.2.
   - Testing and reviews stay as Sonnet subagents. The cost table, fix rounds, merge rules and stop points in this file still apply.
 - **subagents** (the default for Lean, and **always used in subagents-only folders** from the user's Skill setup, and in the Claude Desktop app): use in-session subagents, as described below. This is the cheapest option, with no separate sessions. The user sees each agent in the session's tasks pane.
@@ -46,7 +46,7 @@ Build budget: **<Lean | Balanced | Thorough>** · Run style: **<sessions | subag
 
 ## Inline or subagent
 - **Inline (the lead does it, with no subagent):** low-risk tasks that are tiny: docs, config, copy, or roughly 30 changed lines or fewer in one or two files. The lead edits the files, runs the "verify by" check and the tests for the changed files itself, and commits.
-- **Batch:** several tiny low-risk tasks in the same area go to one builder call together.
+- **Batch (the default):** related tasks in the same area go to one builder call, or one session, as a checklist. Each new call or session costs about 40,000 tokens just to start, so don't give each small task its own.
 - **Subagent:** everything else.
 - **Skip the architect** when every task in the phase already has a "verify by" line and a risk tier, and its specs have no blocking `TBD:`. The lead can check this in a few seconds by reading PLAN.md.
 

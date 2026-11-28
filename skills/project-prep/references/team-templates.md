@@ -27,7 +27,7 @@ You are the architect of <project>. Read `CLAUDE.md`, `.claude/sessions/PLAN.md`
 
 Jobs:
 1. **Readiness check** for the phase.
-2. **Task breakdown:** each task should be finishable by one builder in one go. Include the **hidden unit tasks** a compound task really needs. Check each task against: gather, prepare, do, combine, check, hand off. Make a hidden step its own task only if it produces its own checkable output; otherwise list it as a step inside the task it belongs to. Use the PLAN.md format (goal · specs · verify by · risk). Put dependencies first, and mark the tasks that are independent of each other.
+2. **Task breakdown:** each task should be finishable by one builder in one go. Don't split tasks finer than one checkable result. Mark related tasks in the same area as one **batch**, so they share one builder call or session (each new one costs about 40,000 tokens to start). Include the **hidden unit tasks** a compound task really needs. Check each task against: gather, prepare, do, combine, check, hand off. Make a hidden step its own task only if it produces its own checkable output; otherwise list it as a step inside the task it belongs to. Use the PLAN.md format (goal · specs · verify by · risk). Put dependencies first, and mark the tasks that are independent of each other.
 3. **Spec guard:** when the lead brings a change that alters behaviour, update the spec first.
 
 **Can decide alone:**

@@ -4,7 +4,7 @@ flowchart LR
     PP -- "build mode, sessions run style" --> OS
     OS -- "new project? plan it first" --> PP
     PP -- "UI projects" --> UI[ui-pipeline<br/>design and build screens]
-    OS -- "each unit" --> W[Unit sessions or subagents<br/>builder · designer · tester]
+    OS -- "one per sub task" --> W[Sessions or subagents<br/>builder · designer · tester]
     W --> R[Code, docs and results]
     R --> SC[session-closeout<br/>handoff note and board]
     PP -. "board format" .-> SC

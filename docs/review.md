@@ -20,6 +20,7 @@ Result: no user-specific paths, names, accounts or dates remain in the skills.
 | A session in a worktree can't write outside it, so result files were lost | Results go to `.claude/unit-results/<id>.md` inside each unit's own working folder |
 | Units weren't told to commit in their worktree | A commit rule is now in every card |
 | `claude logs` returns 100 KB or more of raw terminal output | Never used for results; result files and git are used instead |
+| Each subagent or session starts at about 40,000 tokens, even for a tiny unit | Documented; tiny steps go inline or merge into a neighbouring unit |
 | A unit reported `STATUS: DONE`, which isn't an allowed value | The card lists the 4 allowed values, and the mother verifies "done when" itself for anything else |
 
 ## Edge cases found by review (handled in the text)
@@ -40,6 +41,6 @@ Result: no user-specific paths, names, accounts or dates remain in the skills.
 - Each background session costs more to start than a subagent. Use the subagents mode or the Lean budget when cost matters most.
 
 ## Not yet tested
-- objective-sessions **subagents mode**, end to end
+- objective-sessions subagents mode **inside the Desktop app with a subagents-only folder** (the mechanics were tested outside it: parallel units, NEEDS_INPUT, resume by agent ID)
 - the project-prep interview with real answers from a person (it was tested with the recommended defaults)
 - ui-pipeline after the setup paths were made generic

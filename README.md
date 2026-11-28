@@ -85,7 +85,7 @@ Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub render
 | Skill | Tested |
 |---|---|
 | project-prep | Planning tested end to end on a sample project (interview answered with defaults); build mode tested through objective-sessions |
-| objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode is written but not yet tested |
+| objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode tested (parallel units, NEEDS_INPUT, resume by agent ID); the Desktop app with a subagents-only folder is still to be checked |
 | ui-pipeline | In use; not re-tested after the setup paths were made generic |
 | session-closeout | In use |
 

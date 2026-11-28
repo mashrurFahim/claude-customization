@@ -74,10 +74,11 @@ Optional **Skill setup** in `~/.claude/CLAUDE.md`: subagents-only folders, and p
 - **Merge conflicts:** the later unit is relaunched to rebase and resolve them.
 - **Permission prompts:** a unit that goes idle with no result is probably waiting on one. Attach to it to answer.
 - **`claude logs`** prints raw terminal output (100 KB or more), so the skill never uses it for results.
+- **Start-up cost per unit:** about 40,000 tokens for each subagent or session, even a tiny one (mostly cached). Resuming after a question costs about 1,000 to 2,000 tokens. Tiny steps are better done inline.
 
 ## Tested
 **Sessions mode** was tested on two sample objectives:
 - 3 unit sessions, 2 of them in parallel, with worktrees and merges. 6 of 6 tests passed.
 - 2 parallel units that each asked you a question mid-run. The early question, the shared inbox, and resuming all worked.
 
-**Subagents mode** is written but not yet tested.
+**Subagents mode** was tested outside a company folder: 2 parallel subagents, one of which paused with NEEDS_INPUT. After the answer it was resumed by its agent ID with its context intact, and both units passed. The automatic switch inside a subagents-only folder in the Desktop app still needs to be checked there.

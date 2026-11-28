@@ -156,6 +156,7 @@ Work in waves. A wave is every unit whose `after:` units have passed. Run at mos
 - **Merge conflict between units:** stop merging, and relaunch the later unit with a card step to rebase onto the group branch and resolve the conflict. If it touches someone else's files, ask the user.
 - **Permission prompts in a background session:** the unit goes idle with no result file. Show the user the attach command.
 - **Model IDs age:** use the latest Opus for building and the latest Sonnet for planning and checks.
+- **Each unit has a fixed start-up cost:** a subagent or background session starts at about 40,000 tokens (its system prompt and tools, mostly cached), even for a 2-step unit. Resuming after NEEDS_INPUT is cheap, about 1,000 to 2,000 tokens. So do tiny steps inline in the mother, or merge them into a neighbouring unit, rather than giving each its own unit.
 
 ## Local setup
 Read the "Skill setup" section of the user's CLAUDE.md, if there is one:

@@ -1,0 +1,9 @@
+flowchart TD
+    A([work is done / close out / archive]) --> B[Find project root and session]
+    B --> C[Check the facts are true now]
+    C --> D{Standalone or connected?}
+    D -- standalone --> E[Farewell note]
+    D -- connected --> F[Handoff note<br/>done · remaining · connections · start here]
+    F --> G[Update BOARD.md<br/>Active / Finished]
+    E --> H([Short end note in chat])
+    G --> H

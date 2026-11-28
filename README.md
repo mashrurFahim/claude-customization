@@ -1,0 +1,98 @@
+# Claude Code skills: idea → plan → build → handoff
+
+Four [Claude Code](https://code.claude.com/docs) skills that work alone or together. They turn a rough idea into a planned project, split the work into small tasks that run as parallel Claude sessions, build good-looking interfaces, and leave a clean handoff so the next session never has to reread an old chat.
+
+| Skill | What it does | Use it when you say… |
+|---|---|---|
+| [project-prep](docs/project-prep.md) | Creates or tidies a project, asks you a few key questions, writes a spec-based plan for agents, creates a build team (architect, builder, designer, tester), then builds it phase by phase | "help me create a project", "build Phase 1" |
+| [objective-sessions](docs/objective-sessions.md) | Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each unit in its own grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
+| [ui-pipeline](docs/ui-pipeline.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
+| [session-closeout](docs/session-closeout.md) | Writes a handoff note and updates the project's shared session board when a session's work is done | "close out this session", "wrap up" |
+
+## How they fit together
+
+```mermaid
+flowchart LR
+    U([You: an idea or objective]) --> PP[project-prep<br/>plan the project]
+    U --> OS[objective-sessions<br/>split and run the work]
+    PP -- "build mode, sessions run style" --> OS
+    OS -- "new project? plan it first" --> PP
+    PP -- "UI projects" --> UI[ui-pipeline<br/>design and build screens]
+    OS -- "each unit" --> W[Unit sessions or subagents<br/>builder · designer · tester]
+    W --> R[Code, docs and results]
+    R --> SC[session-closeout<br/>handoff note and board]
+    PP -. "board format" .-> SC
+```
+
+`project-prep` plans and `objective-sessions` runs. Neither calls the other's mode back, so they can't loop.
+
+## Install
+
+1. Copy the skills you want into your personal skills folder (available in every project):
+   ```bash
+   cp -R skills/project-prep skills/objective-sessions skills/ui-pipeline skills/session-closeout ~/.claude/skills/
+   ```
+   Or copy them into one project's `.claude/skills/` folder, to use them only there.
+2. Start a new Claude Code session. Skills load when a session starts.
+3. Optional: add a **Skill setup** section to your `~/.claude/CLAUDE.md` (see below).
+
+Skills are invoked automatically when your request matches their description, or by name, e.g. `/project-prep`.
+
+## Configuration (optional)
+
+The skills work with no configuration. To tell them about your folders, add this to `~/.claude/CLAUDE.md` and edit the values:
+
+```markdown
+## Skill setup
+- Projects folders: work → `~/code/work/<name>`, personal → `~/code/personal/<name>`
+- Subagents-only folders: `~/code/work` (never start background sessions here)
+- Playwright Python: `~/.claude/venvs/playwright/bin/python`
+- Design systems folder: `~/.claude/design-systems`
+```
+
+| Setting | Used by | Default |
+|---|---|---|
+| Projects folders | project-prep, session-closeout | the current directory |
+| Subagents-only folders | project-prep, objective-sessions | none |
+| Playwright Python | ui-pipeline, project-prep (UI projects) | `~/.claude/venvs/playwright/bin/python` |
+| Design systems folder | ui-pipeline | `~/.claude/design-systems` |
+
+## Requirements
+
+- Claude Code with skills, subagents and (for the sessions run style) background sessions: `claude --bg`, `claude agents`, `claude attach`.
+- `git` for code projects.
+- **ui-pipeline** also needs these skills or plugins installed: `ui-ux-pro-max`, `frontend-design`, `impeccable`, `baseline-ui`, `web-design-guidelines` and `webapp-testing`, plus Python with Playwright and Chromium:
+  ```bash
+  python3 -m venv ~/.claude/venvs/playwright
+  ~/.claude/venvs/playwright/bin/pip install playwright
+  ~/.claude/venvs/playwright/bin/playwright install chromium
+  ```
+  A missing stage skill is skipped and reported, not fatal.
+- **project-prep** works best with Claude Code's built-in `code-review` and `security-review` skills, and the `claude-api` skill for Claude API or Managed Agents projects.
+
+## Docs
+
+- [project-prep](docs/project-prep.md)
+- [objective-sessions](docs/objective-sessions.md)
+- [ui-pipeline](docs/ui-pipeline.md)
+- [session-closeout](docs/session-closeout.md)
+- [Review: project-agnostic check and edge cases](docs/review.md)
+
+Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub renders them inline.
+
+## Status
+
+| Skill | Tested |
+|---|---|
+| project-prep | Planning tested end to end on a sample project (interview answered with defaults); build mode tested through objective-sessions |
+| objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode is written but not yet tested |
+| ui-pipeline | In use; not re-tested after the setup paths were made generic |
+| session-closeout | In use |
+
+## Credits
+
+`project-prep` draws on OpenAI's [A practical guide to building AI agents](https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/), Anthropic's [Building effective agents](https://www.anthropic.com/research/building-effective-agents), The Pragmatic Engineer's [How OpenAI builds software with a "software factory"](https://newsletter.pragmaticengineer.com/p/openai-software-factory), and the Claude Managed Agents docs. Summaries are in `skills/project-prep/references/agent-guide.md`.
+
+## License
+
+[MIT](LICENSE)

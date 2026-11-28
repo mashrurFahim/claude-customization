@@ -1,0 +1,15 @@
+flowchart TD
+    A([help me create a project]) --> B{New or existing?}
+    B -- new --> C[Create folder, git, .gitignore]
+    B -- existing --> D[Look first: README, CLAUDE.md, git, secrets]
+    C --> E[Ask up to 4 short rounds<br/>what & why · how it works · safety · how agents build it]
+    D --> E
+    E --> F[Write specs 00–07<br/>overview · agents · tools · orchestration<br/>guardrails · evals · build workflow · runtime]
+    F --> G[Write CLAUDE.md · BOARD.md · PLAN.md<br/>build team · BUILD.md]
+    G --> H([build Phase 1])
+    H --> I{Run style}
+    I -- sessions --> J[objective-sessions<br/>one background session per task]
+    I -- subagents --> K[architect → builder → designer → tester<br/>inside one session]
+    J --> L[Tests, reviews by risk, merge to phase branch]
+    K --> L
+    L --> M[PR for the phase · you merge]

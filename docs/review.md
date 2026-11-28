@@ -17,10 +17,10 @@ Result: no user-specific paths, names, accounts or dates remain in the skills.
 |---|---|
 | Background sessions refuse an untrusted folder, and trust isn't inherited from parent folders | A trust check before launch (reads the active config folder's `.claude.json`); asks the user to trust the folder once |
 | Worktrees branched from `main`, missing earlier units' merged work | Launch with `worktree.baseRef: head`, with the mother checkout on the group branch |
-| A session in a worktree can't write outside it, so result files were lost | Results go to `.claude/unit-results/<id>.md` inside each unit's own working folder |
+| A session in a worktree can't write outside it, so result files were lost | Results go to `.claude/objective-results/<n>.md` inside each session's own working folder |
 | Units weren't told to commit in their worktree | A commit rule is now in every card |
 | `claude logs` returns 100 KB or more of raw terminal output | Never used for results; result files and git are used instead |
-| Each subagent or session starts at about 40,000 tokens, even for a tiny unit | Documented; tiny steps go inline or merge into a neighbouring unit |
+| Each subagent or session starts at about 40,000 tokens, even for a tiny unit | **One session per sub task**: related units share a session as a checklist; a separate session only for big parallel work, a different role, high risk, or context limits; tiny sub tasks go inline. Failed sessions are resumed, not relaunched. Aim for 2 to 6 sessions per objective. project-prep's build mode batches related tasks the same way |
 | A unit reported `STATUS: DONE`, which isn't an allowed value | The card lists the 4 allowed values, and the mother verifies "done when" itself for anything else |
 
 ## Edge cases found by review (handled in the text)

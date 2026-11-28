@@ -5,7 +5,7 @@ Four [Claude Code](https://code.claude.com/docs) skills that work alone or toget
 | Skill | What it does | Use it when you say… |
 |---|---|---|
 | [project-prep](docs/project-prep.md) | Creates or tidies a project, asks you a few key questions, writes a spec-based plan for agents, creates a build team (architect, builder, designer, tester), then builds it phase by phase | "help me create a project", "build Phase 1" |
-| [objective-sessions](docs/objective-sessions.md) | Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each unit in its own grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
+| [objective-sessions](docs/objective-sessions.md) | Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each sub task, with its related units as a checklist, in one grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
 | [ui-pipeline](docs/ui-pipeline.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
 | [session-closeout](docs/session-closeout.md) | Writes a handoff note and updates the project's shared session board when a session's work is done | "close out this session", "wrap up" |
 
@@ -18,7 +18,7 @@ flowchart LR
     PP -- "build mode, sessions run style" --> OS
     OS -- "new project? plan it first" --> PP
     PP -- "UI projects" --> UI[ui-pipeline<br/>design and build screens]
-    OS -- "each unit" --> W[Unit sessions or subagents<br/>builder · designer · tester]
+    OS -- "one per sub task" --> W[Sessions or subagents<br/>builder · designer · tester]
     W --> R[Code, docs and results]
     R --> SC[session-closeout<br/>handoff note and board]
     PP -. "board format" .-> SC

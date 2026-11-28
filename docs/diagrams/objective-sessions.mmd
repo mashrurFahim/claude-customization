@@ -1,13 +1,9 @@
 flowchart TD
     O([Objective]) --> M[Main task · mother session<br/>owns PLAN.md]
-    M --> S1[Sub task 1 · parallel]
-    M --> S2[Sub task 2 · in sequence, after 1]
-    S1 --> U11["[group] 1.1 · own session"]
-    S1 --> U12["[group] 1.2 · own session"]
-    S2 --> U21["[group] 2.1 hidden unit · own session"]
-    S2 --> U22["[group] 2.2 · own session"]
-    U11 & U12 & U21 & U22 -. "read only their card" .-> C[(PLAN.md + unit cards)]
-    U12 -- "NEEDS_INPUT" --> IN{{Inbox: all questions<br/>asked together}}
-    U21 -- "NEEDS_INPUT" --> IN
-    IN -- "your answers" --> U12
-    IN -- "your answers" --> U21
+    M --> S1["[group] 1 prep (1.1–1.3) · ONE session<br/>checklist: 1.1 · 1.2 · 1.3 hidden"]
+    M --> S2["[group] 2 cook (2.1–2.4) · ONE session<br/>checklist: 2.1 · 2.2 hidden · 2.3 · 2.4"]
+    M --> S3["3 plate (3.1) · tiny → done inline by the mother"]
+    S1 -- "parallel with" --- S2
+    S1 & S2 -. "read only their card" .-> C[(PLAN.md + one card per session)]
+    S2 -- "NEEDS_INPUT at 2.3<br/>after finishing 2.1–2.2" --> IN{{Inbox: all questions<br/>asked together}}
+    IN -- "your answer" --> S2

@@ -1,6 +1,6 @@
 # Claude Code skills: idea → plan → build → handoff
 
-Four [Claude Code](https://code.claude.com/docs) skills that work alone or together. They turn a rough idea into a planned project, split the work into small tasks that run as parallel Claude sessions, build good-looking interfaces, and leave a clean handoff so the next session never has to reread an old chat.
+Five [Claude Code](https://code.claude.com/docs) skills that work alone or together. They turn a rough idea into a planned project, split the work into small tasks that run as parallel Claude sessions, build good-looking interfaces, leave a clean handoff so the next session never has to reread an old chat, and file each chat under the project it belongs to.
 
 | Skill | What it does | Use it when you say… |
 |---|---|---|
@@ -8,6 +8,7 @@ Four [Claude Code](https://code.claude.com/docs) skills that work alone or toget
 | [objective-sessions](docs/objective-sessions.md) | Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each sub task, with its related units as a checklist, in one grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
 | [ui-pipeline](docs/ui-pipeline.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
 | [session-closeout](docs/session-closeout.md) | Writes a handoff note and updates the project's shared session board when a session's work is done | "close out this session", "wrap up" |
+| [session-sort](docs/session-sort.md) | Works out which project a chat belongs to (a project, the projects folder for setup across all of them, or Common for one-off questions) and moves it there, so `claude --resume` in that project finds it | "this chat is in the wrong project", "sort my chats" |
 
 ## How they fit together
 
@@ -22,6 +23,7 @@ flowchart LR
     W --> R[Code, docs and results]
     R --> SC[session-closeout<br/>handoff note and board]
     PP -. "board format" .-> SC
+    W --> SS[session-sort<br/>file each chat in its project]
 ```
 
 `project-prep` plans and `objective-sessions` runs. Neither calls the other's mode back, so they can't loop.
@@ -30,7 +32,7 @@ flowchart LR
 
 1. Copy the skills you want into your personal skills folder (available in every project):
    ```bash
-   cp -R skills/project-prep skills/objective-sessions skills/ui-pipeline skills/session-closeout ~/.claude/skills/
+   cp -R skills/project-prep skills/objective-sessions skills/ui-pipeline skills/session-closeout skills/session-sort ~/.claude/skills/
    ```
    Or copy them into one project's `.claude/skills/` folder, to use them only there.
 2. Start a new Claude Code session. Skills load when a session starts.
@@ -52,8 +54,8 @@ The skills work with no configuration. To tell them about your folders, add this
 
 | Setting | Used by | Default |
 |---|---|---|
-| Projects folders | project-prep, session-closeout | the current directory |
-| Subagents-only folders | project-prep, objective-sessions | none |
+| Projects folders | project-prep, session-closeout, session-sort | the current directory |
+| Subagents-only folders | project-prep, objective-sessions, session-sort (never moves chats there) | none |
 | Playwright Python | ui-pipeline, project-prep (UI projects) | `~/.claude/venvs/playwright/bin/python` |
 | Design systems folder | ui-pipeline | `~/.claude/design-systems` |
 
@@ -68,6 +70,7 @@ The skills work with no configuration. To tell them about your folders, add this
   ~/.claude/venvs/playwright/bin/playwright install chromium
   ```
   A missing stage skill is skipped and reported, not fatal.
+- **session-sort** moves the current chat when it ends, through a `SessionEnd` hook in `settings.json` (see [its doc](docs/session-sort.md)); without the hook, queued moves wait for the next `move-chat.sh run`. Needs `bash`; macOS or Linux.
 - **project-prep** works best with Claude Code's built-in `code-review` and `security-review` skills, and the `claude-api` skill for Claude API or Managed Agents projects.
 
 ## Docs
@@ -76,6 +79,7 @@ The skills work with no configuration. To tell them about your folders, add this
 - [objective-sessions](docs/objective-sessions.md)
 - [ui-pipeline](docs/ui-pipeline.md)
 - [session-closeout](docs/session-closeout.md)
+- [session-sort](docs/session-sort.md)
 - [Review: project-agnostic check and edge cases](docs/review.md)
 
 Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub renders them inline.
@@ -88,6 +92,7 @@ Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub render
 | objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode tested (parallel units, NEEDS_INPUT, resume by agent ID); the Desktop app with a subagents-only folder is still to be checked |
 | ui-pipeline | In use; not re-tested after the setup paths were made generic |
 | session-closeout | In use |
+| session-sort | Move script tested (8 checks: move, skip list both ways, bad input, queue while running, move after end); a real chat moved by the SessionEnd hook 4 s after /exit. The chat-sorting judgement itself is new |
 
 ## Credits
 

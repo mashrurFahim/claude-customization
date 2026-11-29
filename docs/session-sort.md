@@ -1,9 +1,9 @@
 # session-sort
 
-**File each chat under the project it belongs to, even when it was started in the wrong one.**
+**One job per chat, each chat in the right project.**
 
 ## What it is
-A Claude Code skill that reads a chat, decides where it belongs, and moves it there, so `claude --resume` in that project finds it. It is for the moment you notice you asked a project question in another project's tab, or a quick question inside a project.
+A Claude Code skill that reads a chat, decides where it belongs, and moves it there, so `claude --resume` in that project finds it. It is for the moment you notice you asked a project question in another project's tab, or a quick question inside a project. It also checks each new ask against the chat's job, and starts a different job in its own chat, in the right place.
 
 ## Who it's for
 - Anyone with several projects open in terminal tabs who loses track of which tab is which.
@@ -35,6 +35,19 @@ flowchart TD
     G --> H{Chat running?}
     H -->|yes| I[Queued: moves when it ends<br/>SessionEnd hook]
     H -->|no| J[Moved now]
+```
+
+## One chat, one job
+Before starting a new ask, it checks the ask against the chat's own job (the first ask and the work done for it):
+
+- **Same job** (the next step, a fix, a follow-up): carry on here.
+- **Small and unrelated** (a few lines, no files changed): answer here, with one line saying it's outside this chat's job.
+- **Different job** (a new skill, a new project or folder, housekeeping, another project's work, an unrelated task with real tool work): it says so, picks the place (a project, the projects folder or Common), and asks once: *start a new chat there (recommended)* or *do it here*. A new chat gets a short starting prompt with only the facts it needs, and on macOS with iTerm2 it opens and starts on its own.
+
+Skills only run when something triggers them, so for this check to happen on every ask, add one line to `~/.claude/CLAUDE.md`:
+
+```markdown
+- One chat, one job: before starting a new ask, check it against this chat's job. If it is a different job (a new skill, a new project or folder, housekeeping, another project's work, an unrelated task needing tool work), say so in one line and follow step 5 of the `session-sort` skill: ask once, then start it in a new chat in the right place with a short handoff. Next steps, fixes and quick follow-ups of this chat's job stay here.
 ```
 
 ## The move script

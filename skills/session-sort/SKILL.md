@@ -1,11 +1,11 @@
 ---
 name: session-sort
-description: Work out which project a chat really belongs to and move it there, so `claude --resume` in that project finds it. Sorts a chat into one project, the projects folder itself (setup across all projects) or its Common folder (one-off tasks and quick questions). Moves the current chat as soon as it ends, and moves other chats at once. Use when the user says this chat is in the wrong project, asks which project this chat belongs to, asks to move or sort this session or their chats, or says they asked something in the wrong folder, in any words, or /session-sort.
+description: Keep each job in its own chat, in the right place. Works out which project a chat really belongs to and moves it there, so `claude --resume` in that project finds it (one project, the projects folder itself for setup across all projects, or its Common folder for one-off tasks and quick questions). Also checks a new ask against the chat's own job, and when it is a different job (a new skill, a new project or folder, housekeeping, another project's work, an unrelated task) starts it in a new chat in the right place with a short handoff. Use when the user says this chat is in the wrong project, asks which project this chat belongs to, asks to move or sort this session or their chats, asks whether something should be a new session, or when a new ask does not fit the current chat's job, in any words, or /session-sort.
 ---
 
 # Session sort
 
-People forget which project tab they are in, so a chat about one project ends up in another project's history, or a quick question lands inside a project. This skill finds where each chat belongs and moves it there.
+People forget which project tab they are in, so a chat about one project ends up in another project's history, or a quick question lands inside a project. And one chat often collects many unrelated jobs. This skill keeps each job in its own chat, in the right place: it moves chats to where they belong (steps 1 to 4), and starts a new chat for a new ask that is a different job (step 5).
 
 A chat's history lives in `<config>/projects/<folder name with every non-letter, non-digit as "-">/<session id>.jsonl` (`<config>` is `$CLAUDE_CONFIG_DIR`, or `~/.claude`). `claude --resume` lists the chats of the folder it runs in. Moving the file moves the chat. Never edit what is inside it.
 
@@ -55,7 +55,34 @@ When the user asks to sort chats ("sort the chats in this project", a session id
 3. Show one table: chat (short id and first ask), belongs to, why. Ask once to confirm, and let the user change any row.
 4. For each confirmed row, run `move-chat.sh now <session id> "<target folder>"`. Chats that are still running get queued, and move when they end.
 
-## 5. Check and undo
+## 5. A new ask that needs its own chat
+
+One chat, one job. Long chats that collect unrelated jobs get slow, costly and hard to resume. Before starting a new ask, check it against **this chat's job**: what the user first asked for here, plus the work done for it since.
+
+**Same job, keep it here:** the next step of that job, a fix or change to what this chat just made, a follow-up question about it, or a small tweak the user asks for right after seeing the result.
+
+**Different job, give it its own chat:**
+- creating a new skill, plugin, mod, hook or script that is a project of its own,
+- creating, moving or reorganising projects or folders,
+- housekeeping: cleanups, moving files or chats, config tidying, not part of this job,
+- work for another project,
+- an unrelated task or question that needs real tool work.
+
+**Small and unrelated** (answerable in a few lines with no files changed): answer it here, and add one line saying it is outside this chat's job.
+
+When it is a different job:
+
+1. **Pick the place** with the rules in step 2: a project, the projects folder (setup across all projects) or Common (one-off).
+2. **Ask once**, in one short question (with AskUserQuestion when it is available), naming the place: "Start a new chat in <place> (recommended)", "Do it here", or for a close call, the other place. Don't do the new job before the answer comes.
+3. **New chat:** write the new ask as a short starting prompt to `<config>/handoffs/<date>-<topic>.md`: the ask in the user's own words, only the facts from this chat it needs (paths, decisions, rules the user set), and where to start. Under 300 words; no secrets. Then:
+   - Terminal on macOS with `~/.claude-shared/hooks/iterm-claude.sh`: `iterm-claude.sh open "<place>" "<prompt file>" "$(uuidgen | tr 'A-Z' 'a-z')" "" "Handoff: <topic>"`. It opens an iTerm tab there and the new chat starts on its own.
+   - Desktop app, or no launcher: give the prompt file's path and the folder, and tell the user to start a chat there and paste it.
+   Say in one line where it went, then carry on with this chat's job.
+4. **Do it here:** do it, and don't ask again in this chat about that same kind of ask.
+
+If this chat's own job has drifted so that it now belongs elsewhere, use step 3 to move the chat itself.
+
+## 6. Check and undo
 
 - `move-chat.sh where <session id>` prints the history folder that holds a chat now.
 - Every move is a line in `<config>/session-moves.log`. To undo one, move it back: `move-chat.sh now <session id> "<old folder>"`.

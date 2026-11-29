@@ -8,7 +8,7 @@ Five [Claude Code](https://code.claude.com/docs) skills that work alone or toget
 | [objective-sessions](docs/objective-sessions.md) | Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each sub task, with its related units as a checklist, in one grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
 | [ui-pipeline](docs/ui-pipeline.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
 | [session-closeout](docs/session-closeout.md) | Writes a handoff note and updates the project's shared session board when a session's work is done | "close out this session", "wrap up" |
-| [session-sort](docs/session-sort.md) | Works out which project a chat belongs to (a project, the projects folder for setup across all of them, or Common for one-off questions) and moves it there, so `claude --resume` in that project finds it | "this chat is in the wrong project", "sort my chats" |
+| [session-sort](docs/session-sort.md) | Keeps one job per chat, each in the right place: moves a chat to the project it belongs to (a project, the projects folder for setup across all of them, or Common for one-off questions) so `claude --resume` there finds it, and starts a new ask that is a different job in its own chat | "this chat is in the wrong project", "sort my chats", "should this be a new session?" |
 
 ## How they fit together
 
@@ -92,7 +92,7 @@ Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub render
 | objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode tested (parallel units, NEEDS_INPUT, resume by agent ID); the Desktop app with a subagents-only folder is still to be checked |
 | ui-pipeline | In use; not re-tested after the setup paths were made generic |
 | session-closeout | In use |
-| session-sort | Move script tested (8 checks: move, skip list both ways, bad input, queue while running, move after end); a real chat moved by the SessionEnd hook 4 s after /exit. The chat-sorting judgement itself is new |
+| session-sort | Move script tested (8 checks: move, skip list both ways, bad input, queue while running, move after end); a real chat moved by the SessionEnd hook 4 s after /exit. One-chat-one-job check: 7 of 7 sample asks sorted right (same job, small, new skill, housekeeping, new project, unrelated research) with the CLAUDE.md line added; with the skill alone and no place rule, it mixed up the projects folder and Common, so add the line. Sorting real past chats is still to be tried |
 
 ## Credits
 

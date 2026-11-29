@@ -30,7 +30,7 @@ It works in any project, and in any folder layout.
 - **Standalone:** the session's job was a one-off, it is complete, nothing remains, and no other session depends on it, created it, uses its output or runs alongside it. It only needs a record of what was done, for anyone who looks back later.
 - **Connected:** anything else: work remains, or the session links to other sessions or agents in any way.
 
-The user says which one in their own words ("this was a one-off", "close it, nothing depends on it") or the facts make it clear. If it is unclear, ask in one line. For **Standalone**, do only "Standalone: farewell note" below, then write the end note (step 6), and skip steps 3 to 5. For **Connected**, do steps 3 to 6.
+The user says which one in their own words ("this was a one-off", "close it, nothing depends on it") or the facts make it clear. If it is unclear, ask in one line. For **Standalone**, do only "Standalone: farewell note" below, then write the end note (step 7), and skip steps 3 to 6. For **Connected**, do steps 3 to 7.
 
 ### Standalone: farewell note
 
@@ -123,7 +123,23 @@ If other entries list this session as a connection, check that they still match,
 - **Delete:** write the note and update the board first. A deleted session cannot be recovered. Delete only after the user confirms in this conversation, naming the session.
 - Never archive or delete just because closeout ran. Only do it when the user asked for it.
 
-## 6. End note in the chat
+## 6. Open the next session (terminal only)
+
+Do this for a **Connected** closeout when **Remaining** has at least one "Next session:" item, so the user moves straight on without opening a chat or pasting anything. It runs only where all of these hold; otherwise skip it and say why in one line of the end note:
+
+- The chat runs in the terminal: `$CLAUDE_CODE_ENTRYPOINT` is `cli`. (From the desktop app, don't open a terminal; the user starts the next chat there.)
+- The launcher exists: `~/.claude-shared/hooks/iterm-claude.sh`.
+- The project root is not in a subagents-only or company folder listed under the user's "Skill setup" (the launcher refuses those with exit code 3; company work stays in the desktop app).
+
+Run it once, with the handoff note as the new chat's first message:
+
+```bash
+~/.claude-shared/hooks/iterm-claude.sh open "<project root>" "<path to the handoff note>" "$(uuidgen | tr 'A-Z' 'a-z')" "" "Handoff: <topic>"
+```
+
+It opens a new iTerm2 tab in the project root running `claude --session-id <new id> "<the note>"`, so the next session starts work on its own. It also links the two chats (this one is found from `$CLAUDE_CODE_SESSION_ID`), and the Chat Inventory pane shows each one under **Linked chats** with a **Go** button to jump between their tabs. If the launcher fails, say so and give the note's path instead. Never run it twice for the same note.
+
+## 7. End note in the chat
 
 Finish the session with a short end note in the chat, so the user sees what was done without opening any file. Keep it to about 10 lines:
 
@@ -135,6 +151,7 @@ Finish the session with a short end note in the chat, so the user sees what was 
 
 **Saved:** <path to the note> <for Connected: "and a board entry in BOARD.md">
 **Open:** <remaining items and who does them, or "Nothing.">
+**Next session:** <"opened in a new iTerm tab in <project root>", or why it wasn't opened; leave out if nothing remains>
 ```
 
 Add one line for anything you couldn't confirm. Don't repeat the whole note.

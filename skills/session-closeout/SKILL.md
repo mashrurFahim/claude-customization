@@ -1,6 +1,6 @@
 ---
 name: session-closeout
-description: Close out a chat session. For a connected session, write its handoff note and update the project's shared session board, so other sessions and agents can pick up its work without reading the chat. For a standalone one-off session that is complete, write only a short farewell note recording what was done. Only for a chat that is not part of a session-flow job (a chat in a session-flow job closes with the session-flow skill). Use when the user says the session's work is done or asks to close out, wrap up, finish, hand off, summarise this session for others, or archive or delete a session (this one or another), in any words. Also use before archiving or deleting any session.
+description: Close out a chat session. For a connected session, write its handoff note and update the project's shared session board, so other sessions and agents can pick up its work without reading the chat. For a standalone one-off session that is complete, write only a short farewell note recording what was done. Use ONLY when the user names this skill (/session-closeout or "use session-closeout"); every other close-out, wrap-up, handoff or session delete goes through the session-flow skill.
 ---
 
 # Session closeout
@@ -12,7 +12,7 @@ Each chat session works like an agent with one job. When its job is done, it lea
 
 It works in any project, and in any folder layout.
 
-**First check:** if this chat is part of a `session-flow` job (`grep -rl "^session: $CLAUDE_CODE_SESSION_ID$" "<project root>/session-flow-note"` finds its note), stop and use the `session-flow` skill's Finish step instead. This skill is the minimal closeout for a chat outside that flow.
+**Runs only when the user names it.** Normal sessions close with the `session-flow` skill. If this chat is part of a `session-flow` job (`grep -rl "^session: $CLAUDE_CODE_SESSION_ID$" "<project root>/session-flow-note"` finds its note), say so in one line before going on, since that job's note will not get this closeout.
 
 ## 1. Find the project and the session
 

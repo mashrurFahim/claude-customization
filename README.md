@@ -1,6 +1,6 @@
 # Claude Code skills: idea → plan → build → handoff
 
-Six [Claude Code](https://code.claude.com/docs) skills that work alone or together. They turn a rough idea into a planned project, run every job as one ordered chain of sessions with one note per job, build good-looking interfaces, leave a simple handoff for a chat outside that chain, and file each chat under the project it belongs to.
+Six [Claude Code](https://code.claude.com/docs) skills that work alone or together. They turn a rough idea into a planned project, run every job as one ordered chain of sessions with one note per job, build good-looking interfaces, offer a simpler, on-request closeout note, and file each chat under the project it belongs to.
 
 | Skill | What it does | Use it when you say… |
 |---|---|---|
@@ -8,7 +8,7 @@ Six [Claude Code](https://code.claude.com/docs) skills that work alone or togeth
 | [objective-sessions](docs/objective-sessions.md) | Only when you ask for parallel sessions. Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each sub task, with its related units as a checklist, in one grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
 | [ui-pipeline](docs/ui-pipeline.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
 | [session-flow](docs/session-flow.md) | Runs every job in one fixed order: one session per step, steps one at a time, a parent waits for its subtasks, a handoff at 250K tokens, finished chats retired, and every result rolled up into one note per job | "start a new job", "split this up", "wrap up" |
-| [session-closeout](docs/session-closeout.md) | The minimal closeout for a chat that is not part of a session-flow job: a handoff note and a session board entry, or only a farewell note for a one-off | "close out this session", "wrap up" |
+| [session-closeout](docs/session-closeout.md) | Only when you name it (session-flow is the default). A minimal closeout: a handoff note and a session board entry, or only a farewell note for a one-off | "close out this session", "wrap up" |
 | [session-sort](docs/session-sort.md) | Keeps one job per chat, each in the right place: moves a chat to the project it belongs to (a project, the projects folder for setup across all of them, or Common for one-off questions) so `claude --resume` there finds it, and starts a new ask that is a different job in its own chat | "this chat is in the wrong project", "sort my chats", "should this be a new session?" |
 
 ## How they fit together
@@ -25,7 +25,7 @@ flowchart LR
     W --> R[Code, docs and results]
     SF --> R
     R --> NT[session-flow notes<br/>roll up to one note per job]
-    R -. "chat outside a flow job" .-> SC[session-closeout<br/>handoff note and board]
+    R -. "only on request" .-> SC[session-closeout<br/>handoff note and board]
     W --> SS[session-sort<br/>file each chat in its project]
 ```
 

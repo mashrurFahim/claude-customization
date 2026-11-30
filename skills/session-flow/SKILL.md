@@ -1,6 +1,6 @@
 ---
 name: session-flow
-description: The one fixed, ordered way every session works. Each job gets its own session and a note at <project>/session-flow-note/<job>/NOTE.md. Subtasks run one at a time, in order, each in its own new session, and a parent session waits until all its subtasks are done. When a job splits, something new comes up, or a fix, revamp or sub-feature is needed, it becomes a subtask. At the token limit a session hands off to a fresh one. A finished session writes its result into its note and is retired (its chat goes to a 7-day trash), and results roll up to the root note. Use at the start of any new job, when a message says "Run the session-flow skill", when work needs to split into steps, when a subtask or fix comes up, when a session in a session-flow job is done (wrap up, close out, hand off, finish; a chat outside any session-flow job closes with session-closeout instead), and when a hook says the chat hit the token limit; in any words, or /session-flow.
+description: The one fixed, ordered way every session works. Each job gets its own session and a note at <project>/session-flow-note/<job>/NOTE.md. Subtasks run one at a time, in order, each in its own new session, and a parent session waits until all its subtasks are done. When a job splits, something new comes up, or a fix, revamp or sub-feature is needed, it becomes a subtask. At the token limit a session hands off to a fresh one. A finished session writes its result into its note and is retired (its chat goes to a 7-day trash), and results roll up to the root note. Use at the start of any new job, when a message says "Run the session-flow skill", when work needs to split into steps, when a subtask or fix comes up, when any session's work is done (wrap up, close out, hand off, finish, or archive or delete a session), and when a hook says the chat hit the token limit; in any words, or /session-flow.
 ---
 
 # Session flow
@@ -70,6 +70,8 @@ Fixes found **while working on a subtask** that belong to that subtask's own Tas
 ## 4. Finish
 
 When the Task's "done when" holds:
+
+0. If this chat has no note yet (it began before session-flow, or as a quick chat), start one first: `flow new` (step 1), then fill Task and Work from the conversation.
 
 1. Check that the claims are true now: files exist, tests pass, the branch is pushed. Write "not confirmed" for anything you couldn't check.
 2. Fill **Result** and **Gist out**.

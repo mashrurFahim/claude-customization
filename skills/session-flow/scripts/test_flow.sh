@@ -105,4 +105,13 @@ sed -i '' 's/^session: 666.*/session: 88888888-8888-8888-8888-888888888888/' "$B
 [ -z "$(hook 88888888-8888-8888-8888-888888888888)" ] && ok "hook: skips session with live branches" || bad "hook: skips session with live branches"
 [ -z "$(FLOW_TOKENS=300000 hook 99999999-9999-9999-9999-999999999999)" ] && ok "hook: quiet under limit" || bad "hook: quiet under limit"
 
+# Done notes never hand off; per-folder limits.
+sed -i '' 's/^status: .*/status: done/' "$B1"
+[ -z "$(hook 77777777-7777-7777-7777-777777777777)" ] && ok "hook: skips a finished session" || bad "hook: skips a finished session"
+echo "{\"token_limit\": 250000, \"folder_limits\": {\"$T/proj\": 100}}" > "$CLAUDE_CONFIG_DIR/session-flow/config.json"
+C=$(CLAUDE_CODE_SESSION_ID=12121212-1212-1212-1212-121212121212 $FLOW new "$T/proj" "Folder limit")
+echo '{"type":"assistant","message":{"usage":{"input_tokens":500}}}' > "$TR"
+hook 12121212-1212-1212-1212-121212121212 | grep -q block && ok "hook: folder limit applies inside folder" || bad "hook: folder limit applies inside folder"
+echo "{\"session_id\":\"34343434-3434-3434-3434-343434343434\",\"transcript_path\":\"$TR\",\"cwd\":\"$T\"}" | $FLOW hook-stop | grep -q block && bad "hook: folder limit stays in its folder" || ok "hook: folder limit stays in its folder"
+
 echo; echo "$pass passed, $fail failed"; rm -rf "$T"; [ $fail -eq 0 ]

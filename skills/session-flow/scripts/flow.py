@@ -522,13 +522,22 @@ def log(msg):
 
 # ---------- tokens ----------
 
-def limit():
+def limit(cwd=""):
+    """FLOW_TOKENS, else a folder_limits entry for cwd (or a folder above it), else token_limit."""
     if os.environ.get("FLOW_TOKENS"):
         return int(os.environ["FLOW_TOKENS"])
     try:
-        return int(json.load(open(SETTINGS)).get("token_limit", DEFAULT_LIMIT))
+        cfg = json.load(open(SETTINGS))
     except Exception:
         return DEFAULT_LIMIT
+    best = ""
+    for folder in (cfg.get("folder_limits") or {}):
+        f = os.path.expanduser(folder).rstrip("/")
+        if cwd == f or cwd.startswith(f + "/"):
+            best = folder if len(folder) > len(best) else best
+    if best:
+        return int(cfg["folder_limits"][best])
+    return int(cfg.get("token_limit", DEFAULT_LIMIT))
 
 
 def context_tokens(transcript):
@@ -564,16 +573,19 @@ def hook_stop():
     if data.get("stop_hook_active"):
         return
     sid = data.get("session_id", "")
+    cwd = data.get("cwd") or os.getcwd()
     tokens = context_tokens(data.get("transcript_path", ""))
-    lim = limit()
+    lim = limit(cwd)
     if tokens < lim or not sid:
         return
     marker = os.path.join(MARKERS, sid)
     if os.path.exists(marker):
         return
-    note = find_note_for_session(data.get("cwd") or os.getcwd(), sid)
+    note = find_note_for_session(cwd, sid)
     if note and note.open_children():
         return  # live branches: this session waits for its subtasks, no handoff
+    if note and note["status"] == "done":
+        return  # finished: it is being retired, nothing to hand off
     os.makedirs(MARKERS, exist_ok=True)
     open(marker, "w").close()
     k = f"{tokens // 1000}K"

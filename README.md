@@ -93,7 +93,7 @@ Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub render
 | project-prep | Planning tested end to end on a sample project (interview answered with defaults); build mode tested through objective-sessions |
 | objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode tested (parallel units, NEEDS_INPUT, resume by agent ID); the Desktop app with a subagents-only folder is still to be checked |
 | ui-pipeline | In use; not re-tested after the setup paths were made generic |
-| session-flow | Order rules tested by script (34 checks: split, one-at-a-time, refusals, gist, roll-up, relay, token hook); live terminal and desktop runs in progress |
+| session-flow | Order rules tested by script (34 checks: split, one-at-a-time, refusals, gist, roll-up, relay, token hook); live terminal runs passed (nested job A → A1 → A11, A12 → A2 → A, and a forced token-limit relay). The desktop app is not tested yet: it runs on a separate account, so it gets its own test when the skill is installed there |
 | session-sort | Move script tested (8 checks: move, skip list both ways, bad input, queue while running, move after end); a real chat moved by the SessionEnd hook 4 s after /exit. One-chat-one-job check: 7 of 7 sample asks sorted right (same job, small, new skill, housekeeping, new project, unrelated research) with the CLAUDE.md line added; with the skill alone and no place rule, it mixed up the projects folder and Common, so add the line. Sorting real past chats is still to be tried |
 
 ## Credits

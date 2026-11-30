@@ -96,7 +96,7 @@ A chat with no note yet (a plain chat that grew long): start a job for it with `
 ## Terminal and desktop app
 
 - **Terminal** (`CLAUDE_CODE_ENTRYPOINT` is `cli` and `~/.claude-shared/hooks/iterm-claude.sh` exists): flow.py opens the next session in a new iTerm tab, wakes a waiting parent by typing into its tab (or resumes it in a new tab if the tab is gone), and retires a finished session: it types `/exit` into its tab, closes the tab and moves the chat to the trash.
-- **Desktop app, or company folders:** flow.py prints a **MANUAL STEP** instead: start a new chat in a folder and send a given first message, go back to a parent chat and send a message, or delete this chat. Show the user that step word for word, as the last lines of your reply.
+- **Desktop app, or company folders** (not tested yet; test it when installing the skill in the desktop app): flow.py prints a **MANUAL STEP** instead: start a new chat in a folder and send a given first message, go back to a parent chat and send a message, or delete this chat. Show the user that step word for word, as the last lines of your reply.
 - Never work around a guard or hook that keeps company work in the desktop app.
 
 ## Commands

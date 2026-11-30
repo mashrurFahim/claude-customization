@@ -171,7 +171,7 @@ Every task in PLAN.md has: Goal · Specs used · Steps (optional) · Verify by �
 <security / correctness / guardrails and evals / performance / UI> — e.g. `/code-review`, `/security-review`
 
 ## Definition of done
-Verify-by passes · evals don't regress · spec updated · PR merged · BOARD.md updated
+Verify-by passes · evals don't regress · spec updated · PR merged · session-flow note updated
 
 ## Rollout watch
 <who watches: an agent or a human> · success signals <…> · failure signals <…> · feature flag <…> · rollback <…>

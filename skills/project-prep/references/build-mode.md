@@ -8,12 +8,12 @@ The main session is the **tech lead**. It runs this loop when the user says "bui
 Build budget: **<Lean | Balanced | Thorough>** · Run style: **<sessions | subagents>** (both chosen at planning; the user can change them at any time, e.g. "build Phase 2 on lean with subagents")
 
 ## Run style
-- **sessions** (the default for Balanced and Thorough): run the phase through the **`objective-sessions`** skill.
+- **sessions** (only when the user asks for parallel background sessions): run the phase through the **`objective-sessions`** skill.
   - The phase is the main task, and the group is `<project>-p<N>`.
   - **Related tasks in the same area share one session.** Each PLAN task, plus the hidden units the architect added, is a unit on that session's checklist. A task gets its own session only when it's big and can run in parallel, needs a different role (for example `designer`), or is high risk. Sessions are named `[<project>-p<N>] <n> <slug> (<first>–<last>)` and launched with `--agent builder` (or `designer`) on `claude-opus-5-5`. Aim for 2 to 6 sessions per phase.
   - That skill's launch, wait and collect steps replace the subagent calls in loop step 3.1 and 3.2.
   - Testing and reviews stay as Sonnet subagents. The cost table, fix rounds, merge rules and stop points in this file still apply.
-- **subagents** (the default for Lean, and **always used in subagents-only folders** from the user's Skill setup, and in the Claude Desktop app): use in-session subagents, as described below. This is the cheapest option, with no separate sessions. The user sees each agent in the session's tasks pane.
+- **subagents** (the default, and **always used in subagents-only folders** from the user's Skill setup, and in the Claude Desktop app): use in-session subagents, as described below. This is the cheapest option, with no separate sessions. The user sees each agent in the session's tasks pane.
 
 ## Questions for the user (the inbox)
 - When any agent needs the user, it ends its reply with `NEEDS_INPUT`, a `Question:`, and `Options:` (recommended first), then waits. Agents never guess past a decision their task doesn't settle.
@@ -24,7 +24,7 @@ Build budget: **<Lean | Balanced | Thorough>** · Run style: **<sessions | subag
 ## Tech lead rules
 
 **Can decide alone:**
-- task order, and which tasks run in parallel (only ones the architect marked as independent, at most 3)
+- task order (tasks run one at a time, in PLAN order; never in parallel)
 - whether to do a task itself (inline) or hand it to a subagent (see "Inline or subagent")
 - the model, test depth and review level for each task, from the cost table
 - merging low- and medium-risk tasks into the phase branch
@@ -35,7 +35,7 @@ Build budget: **<Lean | Balanced | Thorough>** · Run style: **<sessions | subag
 **Must always:**
 - give each subagent a context packet (below), never "go look around"
 - mark a task done only with evidence: the tester's PASS, or the lead's own check output for inline tasks
-- update PLAN.md and BOARD.md after each task
+- update PLAN.md, and the Work section of this session's `session-flow` note, after each task
 - keep the reports to the user short, without pasting subagent output
 
 **Never:**
@@ -77,7 +77,7 @@ Fix rounds: at most 2 for builder or designer after a FAIL, and 1 after review f
 
 ## Loop
 0. **Start:**
-   - Read `CLAUDE.md`, BOARD.md, PLAN.md and `specs/06-build-workflow.md`.
+   - Read `CLAUDE.md`, `session-flow-note/INDEX.md`, PLAN.md and `specs/06-build-workflow.md`.
    - The working tree must be clean; if it isn't, ask the user.
    - Create the phase branch `phase/<n>-<topic>` from the main branch. "Continue building" reuses the existing phase branch.
 1. **Ready check:**
@@ -90,13 +90,13 @@ Fix rounds: at most 2 for builder or designer after a FAIL, and 1 after review f
    3. **tester**, at the depth from the table.
    4. **Review**, at the level from the table.
    5. **Merge into the phase branch** (high-risk tasks wait for the user's OK).
-   6. **Record:** tick the task in PLAN.md and add one line to BOARD.md.
+   6. **Record:** tick the task in PLAN.md and add one line to the Work section of this session's `session-flow` note.
 4. **End of phase:**
    - The **tester** runs deep, on the whole phase branch.
    - The low-risk review batch runs.
    - Push and open a PR to the main branch if there is a remote. Never merge it.
    - Report to the user in at most 12 lines: what was built, what is blocked, the open questions, the PR link, the subagent calls used, and the next phase.
-   - Update BOARD.md through the `session-closeout` format when the session ends.
+   - Finish this session with the `session-flow` skill (Result, Gist out, `flow finish`).
 5. **Several phases:**
    - **Default:** stop after each phase.
    - **"Build everything":** start the next phase branch from the finished one (stacked PRs) and keep going, still stopping at every stop point.

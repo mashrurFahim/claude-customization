@@ -29,7 +29,7 @@ Decide the mode first:
 - If the build will use the **sessions** run style, ask the user, in one line, to trust the new folder once, because background sessions won't start in an untrusted folder: open a terminal, run `cd "<folder>" && claude`, accept the trust prompt, then exit. Ask this at the end of planning, together with the build-mode offer, so it doesn't interrupt the interview.
 
 ### 1b. Existing: look before asking
-Read these if present: `CLAUDE.md`, `.claude/sessions/BOARD.md`, `README*`, manifests, `.gitignore`, and any `specs/`. Note:
+Read these if present: `CLAUDE.md`, `session-flow-note/INDEX.md`, `README*`, manifests, `.gitignore`, and any `specs/`. Note:
 - the stack and its run, build and test commands
 - the folder layout and git state
 - secrets that are committed or not ignored
@@ -80,8 +80,8 @@ Use the AskUserQuestion tool, up to 4 questions per call, in at most 4 rounds:
    - **Thorough:** every risk level gets one level more testing and review.
    
    Also ask for the run style:
-   - **sessions** (Recommended for Balanced and Thorough): each task runs in its own grouped background session through the `objective-sessions` skill.
-   - **subagents** (cheapest, the default for Lean, and **always used in subagents-only folders and in the Desktop app**): tasks run as subagents inside the main session, and the user sees them in the session's tasks pane.
+   - **subagents** (Recommended, the default, and **always used in subagents-only folders and in the Desktop app**): tasks run one at a time as subagents inside the main session, and the user sees them in the session's tasks pane.
+   - **sessions** (only when the user asks for parallel background sessions): tasks run through the `objective-sessions` skill.
    
    Also collect the **early questions** for Phase 1's tasks (choices, names, styles, accounts) in the last round, so building starts with them answered.
    
@@ -115,7 +115,7 @@ Show a short summary of what you will write and ask for one confirmation. Then w
   - points to `specs/` and says to read `06-build-workflow.md` before coding
   - lists the commands, the "how to work here" rules and the never-do rules
   - says that docs live in the repo and the specs are the source of truth, so update a spec in the same PR as any behaviour change
-- `.claude/sessions/BOARD.md`: in the `session-closeout` format, with a first entry for this prep session.
+- The prep session's own `session-flow` note (`session-flow-note/<job>/NOTE.md`) records this prep; there is no separate board.
 - `.claude/sessions/PLAN.md`: ordered build phases. Each task is written as a goal an agent can pursue alone: the goal, the spec sections it relies on, a "verify by" line (a test or command), and its risk tier. Phase 1 is evals plus a single agent with its first tools. Later phases add tools, guardrails, more agents only if needed, then rollout.
 
 Rules:
@@ -144,8 +144,8 @@ Run this when the user says build Phase N, start building, continue building or 
 ## Edge cases
 - **Agent files load when a session starts.** Project agents written to `.claude/agents/` during this session aren't callable by name until a new session starts. To build right away in subagents mode, either start build mode in a new session, or launch `general-purpose` subagents and paste the agent file's text at the top of each prompt. The sessions run style isn't affected, because each background session starts fresh with `--agent`.
 - **Model IDs age.** `claude-opus-5-5`, `sonnet` and so on are the current defaults. When newer models exist, use the latest Opus for building and the latest Sonnet for checks; the `claude-api` skill lists the current IDs.
-- **Non-software objectives** (a document, a research task) don't need specs or a build team. Use `objective-sessions` directly.
-- **Other skills used:** `session-closeout` (the board format), `ui-pipeline` (UI projects), `objective-sessions` (sessions run style), `claude-api` (Claude API and Managed Agents code), and Claude Code's built-in `code-review` and `security-review`. If one is missing, skip that part and say so.
+- **Non-software objectives** (a document, a research task) don't need specs or a build team. Use `session-flow` directly (or `objective-sessions` if the user asks for parallel sessions).
+- **Other skills used:** `session-flow` (notes and order of sessions), `ui-pipeline` (UI projects), `objective-sessions` (sessions run style), `claude-api` (Claude API and Managed Agents code), and Claude Code's built-in `code-review` and `security-review`. If one is missing, skip that part and say so.
 
 ## Local setup
 Read the "Skill setup" section of the user's CLAUDE.md, if there is one:

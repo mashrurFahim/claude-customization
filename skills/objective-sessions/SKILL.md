@@ -1,6 +1,6 @@
 ---
 name: objective-sessions
-description: Turn an objective into a main task, sub tasks and every hidden unit task inside them (the "added tasks", e.g. an omelette needs get ingredients, chop, mix, cook), write the plan to a mother plan file, then run each sub task, with its related unit tasks done together as a checklist, in its own grouped background session (or subagent), in parallel or in order, at the lowest token cost (Opus builds; Sonnet plans and checks). Includes project-prep for new projects, and is used by project-prep's build mode. Use when the user gives an objective to break down and run as task sessions, says "make sessions for this", "run this as grouped sessions", or /objective-sessions; in any words.
+description: Turn an objective into a main task, sub tasks and every hidden unit task inside them (the "added tasks", e.g. an omelette needs get ingredients, chop, mix, cook), write the plan to a mother plan file, then run each sub task, with its related unit tasks done together as a checklist, in its own grouped background session (or subagent), in parallel or in order, at the lowest token cost (Opus builds; Sonnet plans and checks). Includes project-prep for new projects. Use ONLY when the user names this skill (/objective-sessions) or explicitly asks for parallel sessions; for normal work, session-flow runs steps one at a time.
 ---
 
 # Objective sessions
@@ -131,7 +131,7 @@ Work in waves. A wave is every session whose `after:` sessions have passed. Run 
 - Mark the main task done in PLAN.md when every unit has passed and the main "done when" holds.
 - Report to the user in at most 12 lines: what was done, what is blocked, the group branch or results folder, the session names, and how many sessions it took.
 - Background sessions stay listed in `claude agents`. Remove them only if the user asks (`claude rm`).
-- For a connected piece of work, write the closeout with the `session-closeout` skill.
+- Record the result in this session's `session-flow` note and finish it with that skill.
 
 ## Stop points (always ask the user)
 - secrets, accounts, paid services, or deleting data

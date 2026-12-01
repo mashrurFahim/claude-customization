@@ -46,7 +46,7 @@ Write for an agent that has never seen this chat: facts, paths, decisions and wh
 
 **A new job, with no note yet:**
 1. Find the project root: the git root, or the project folder under one of the projects folders in the user's CLAUDE.md "Skill setup". If the job belongs to another project, or is a different job from this chat's, use `session-sort` step 5 first.
-2. `flow new "<project root>" "<job name, plain and readable>" --task "<the ask in the user's own words, and when it is done>"`. It prints the note path. This session is now the root.
+2. `flow new "<project root>" "<job name, plain and readable>" --task "<the ask in the user's own words, and when it is done>"`. It prints the note path. This session is now the root. Notes are local to this machine: in a git repo, `flow new` adds `session-flow-note/` to the repo's `.gitignore` unless a rule already ignores it.
 3. If `<project>/session-flow-note/INDEX.md` shows open jobs, mention them in one line, so nothing is forgotten.
 
 ## 2. Work

@@ -144,4 +144,20 @@ $FLOW tree --json "$T/p2/session-flow-note" > "$J"
 [ "$(tq 'jobs["Live job"]["verdict"]')" = running ] && ok "tree: running verdict" || bad "tree: running verdict"
 [ "$(tq 'd["projects"][0]["name"]')" = p2 ] && ok "tree: project name from folder" || bad "tree: project name from folder"
 
+# .gitignore: notes are local, so a git project ignores session-flow-note/ by itself.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+[ -e "$T/proj/.gitignore" ] && bad "gitignore: none outside git" || ok "gitignore: none outside git"
+G="$T/g"; mkdir -p "$G"; git -C "$G" init -q; printf 'node_modules' > "$G/.gitignore"
+$FLOW new "$G" "Git job" >/dev/null
+git -C "$G" check-ignore -q session-flow-note/x && ok "gitignore: notes ignored in git repo" || bad "gitignore: notes ignored in git repo"
+has "$G/.gitignore" "^node_modules$" "gitignore: existing last line kept intact"
+$FLOW new "$G" "Git job two" >/dev/null
+[ "$(grep -c '^session-flow-note/$' "$G/.gitignore")" = 1 ] && ok "gitignore: line added once" || bad "gitignore: line added once"
+[ -z "$(git -C "$G" status --porcelain --untracked-files=all | grep session-flow-note)" ] && ok "gitignore: git status shows no notes" || bad "gitignore: git status shows no notes"
+H="$T/h"; mkdir -p "$H"; git -C "$H" init -q; echo "session-flow-note/" >> "$H/.git/info/exclude"
+$FLOW new "$H" "Excluded job" >/dev/null
+[ -e "$H/.gitignore" ] && bad "gitignore: skipped when already excluded" || ok "gitignore: skipped when already excluded"
+mkdir -p "$G/sub"; $FLOW new "$G/sub" "Sub job" >/dev/null
+git -C "$G" check-ignore -q sub/session-flow-note/x && ok "gitignore: subfolder project ignored" || bad "gitignore: subfolder project ignored"
+
 echo; echo "$pass passed, $fail failed"; rm -rf "$T"; [ $fail -eq 0 ]

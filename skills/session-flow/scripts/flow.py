@@ -220,6 +220,34 @@ def project_root(cwd):
     return cwd
 
 
+def ensure_gitignored(project):
+    """Notes are local to this machine: add session-flow-note/ to the repo's .gitignore.
+    Only inside a git work tree; does nothing when a rule (any .gitignore, global
+    excludes or .git/info/exclude) already ignores the folder."""
+    try:
+        r = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode != 0 or not r.stdout.strip():
+            return
+        top = r.stdout.strip()
+        r = subprocess.run(["git", "-C", project, "check-ignore", "-q", "--no-index",
+                            NOTES_DIR + "/"], capture_output=True, timeout=5)
+        if r.returncode == 0:
+            return
+        gi = os.path.join(top, ".gitignore")
+        text = open(gi).read() if os.path.exists(gi) else ""
+        rel = os.path.relpath(os.path.realpath(os.path.join(project, NOTES_DIR)),
+                              os.path.realpath(top)).replace(os.sep, "/")
+        line = rel + "/"
+        with open(gi, "a") as f:
+            if text and not text.endswith("\n"):
+                f.write("\n")
+            f.write(("\n" if text else "") + "# session-flow notes are local to this machine\n" + line + "\n")
+        log(f"gitignore: added {line} to {gi}")
+    except Exception:
+        pass
+
+
 # ---------- index ----------
 
 def write_index(project):
@@ -641,6 +669,7 @@ def cmd_new(args):
         die(f"no such folder: {project}", 2)
     base = os.path.join(project, NOTES_DIR)
     os.makedirs(base, exist_ok=True)
+    ensure_gitignored(project)
     d, i = os.path.join(base, slug(job)), 2
     while os.path.exists(d):
         d = os.path.join(base, f"{slug(job)}-{i}")

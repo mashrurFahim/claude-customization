@@ -22,6 +22,9 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         Exit the session, then move its chat to the trash (kept 7 days).
   flow.py status <note | project-root>
         Show the tree with each note's status.
+  flow.py tree --json [<root> ...]
+        Print every job under the roots (session-flow-note folders, globs allowed; default
+        ROOTS) as JSON, with a verdict per note and per session. For the Chat Inventory mod.
   flow.py index <project-root>
         Rewrite session-flow-note/INDEX.md.
   flow.py hook-stop
@@ -61,7 +64,7 @@ PROFILE = os.environ.get("ITERM_CLAUDE_PROFILE", "Claude Handoff")
 SELF = os.path.abspath(__file__)
 
 DRY = os.environ.get("FLOW_DRY") == "1"
-FIELDS = ["job", "status", "session", "iterm", "folder", "started", "updated"]
+FIELDS = ["job", "status", "session", "handovers", "iterm", "folder", "started", "updated"]
 SECTIONS = ["Task", "Gist in", "Work", "Result", "Gist out", "Children's results", "Handoff"]
 
 
@@ -170,7 +173,7 @@ class Note:
 
 
 def new_note_text(job, folder, task="", status="pending"):
-    meta = {"job": job, "status": status, "session": "", "iterm": "", "folder": folder,
+    meta = {"job": job, "status": status, "session": "", "handovers": "", "iterm": "", "folder": folder,
             "started": now(), "updated": now()}
     head = "\n".join(f"{k}: {meta[k]}" for k in FIELDS)
     hints = {
@@ -760,8 +763,15 @@ def cmd_relay(args):
     if not n.section("Handoff"):
         die("refused: write the Handoff section of the note first", 1)
     old, old_tab = n["session"], n["iterm"]
-    n.set(status="working")
+    kw = {"status": "working"}
+    if old:
+        prev = [x for x in n["handovers"].split(",") if x.strip()]
+        if old not in prev:
+            kw["handovers"] = ",".join(prev + [old])
+    n.set(**kw)
     n.save()
+    if old:
+        log(f"relay {n.label() or 'root'} {n.name}: handed over from {old}")
     p = n.parent()
     open_session(n, "relay", p["session"] if p else old)
     write_index(n.project())
@@ -791,6 +801,124 @@ def cmd_status(args):
             tree(Note(q))
 
 
+# ---------- tree --json ----------
+
+# Folders searched by `tree --json` with no roots given. Globs allowed; more roots are added here.
+ROOTS = [
+    "~/Work/Claude/Personal/session-flow-note",
+    "~/Work/Claude/Personal/*/session-flow-note",
+]
+
+
+def read_meta(path):
+    """Front matter of a note as a dict, or None when it can't be read (never dies)."""
+    try:
+        with open(path) as f:
+            text = f.read(4000)
+    except (OSError, UnicodeDecodeError):
+        return None
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        return None
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip()
+    return meta
+
+
+def trashed_ids():
+    out = set()
+    try:
+        for day in os.scandir(TRASH):
+            if not day.is_dir():
+                continue
+            for proj in os.scandir(day.path):
+                if proj.is_dir():
+                    for f in os.scandir(proj.path):
+                        if f.name.endswith(".jsonl"):
+                            out.add(f.name[:-6])
+    except OSError:
+        pass
+    return out
+
+
+def tree_node(d, label, trash):
+    meta = read_meta(os.path.join(d, "NOTE.md"))
+    if meta is None:
+        return None
+    kids = []
+    try:
+        entries = sorted((int(e.name.split("-", 1)[0]), e.name) for e in os.scandir(d)
+                         if e.is_dir() and re.match(r"^\d+-", e.name))
+    except OSError:
+        entries = []
+    for num, name in entries:
+        k = tree_node(os.path.join(d, name), f"{label}.{num}" if label else str(num), trash)
+        if k:
+            kids.append(k)
+    status, sid = meta.get("status", ""), meta.get("session", "")
+    if status == "done":
+        verdict = "finished"
+    elif sid and sid in trash:
+        verdict = "deleted"
+    elif status == "working" and sid and os.path.exists(os.path.join(MARKERS, sid)):
+        verdict = "token-limit"
+    elif status == "working":
+        verdict = "running"
+    elif status == "waiting":
+        verdict = "waiting"
+    else:
+        verdict = "pending"
+    sessions = [{"id": h, "iterm": "", "verdict": "handover"}
+                for h in (x.strip() for x in meta.get("handovers", "").split(",")) if h and h != sid]
+    if sid:
+        sessions.append({"id": sid, "iterm": meta.get("iterm", ""), "verdict": verdict})
+    return {
+        "label": label, "name": meta.get("job", "") or os.path.basename(d),
+        "note": os.path.join(d, "NOTE.md"), "folder": meta.get("folder", ""),
+        "status": status, "verdict": verdict,
+        "waitingOn": sum(1 for k in kids if k["status"] != "done"),
+        "sessions": sessions,
+        "done": (status == "done") + sum(k["done"] for k in kids),
+        "total": 1 + sum(k["total"] for k in kids),
+        "children": kids,
+    }
+
+
+def build_tree(roots):
+    import glob
+    trash = trashed_ids()
+    projects, seen = [], set()
+    for r in roots:
+        for base in sorted(glob.glob(os.path.expanduser(r))):
+            base = os.path.abspath(base)
+            if base in seen or not os.path.isdir(base):
+                continue
+            seen.add(base)
+            jobs = []
+            try:
+                names = sorted(e.name for e in os.scandir(base) if e.is_dir())
+            except OSError:
+                continue
+            for name in names:
+                try:
+                    node = tree_node(os.path.join(base, name), "", trash)
+                except Exception:
+                    node = None
+                if node:
+                    jobs.append(node)
+            proj = os.path.dirname(base)
+            projects.append({"name": os.path.basename(proj), "path": proj, "jobs": jobs})
+    return {"generatedAt": dt.datetime.now().isoformat(timespec="seconds"), "projects": projects}
+
+
+def cmd_tree(args):
+    roots = [a for a in args if not a.startswith("--")] or ROOTS
+    print(json.dumps(build_tree(roots), indent=1 if "--pretty" in args else None))
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -812,6 +940,8 @@ def main():
         cmd_retire(a)
     elif c == "status":
         cmd_status(a)
+    elif c == "tree":
+        cmd_tree(a)
     elif c == "index":
         write_index(os.path.abspath(a[0]))
     elif c == "hook-stop":

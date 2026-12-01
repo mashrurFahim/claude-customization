@@ -114,4 +114,34 @@ echo '{"type":"assistant","message":{"usage":{"input_tokens":500}}}' > "$TR"
 hook 12121212-1212-1212-1212-121212121212 | grep -q block && ok "hook: folder limit applies inside folder" || bad "hook: folder limit applies inside folder"
 echo "{\"session_id\":\"34343434-3434-3434-3434-343434343434\",\"transcript_path\":\"$TR\",\"cwd\":\"$T\"}" | $FLOW hook-stop | grep -q block && bad "hook: folder limit stays in its folder" || ok "hook: folder limit stays in its folder"
 
+# Relay keeps handover history.
+has "$A12" "^handovers: 44444444-4444-4444-4444-444444444444$" "relay records the old session in handovers"
+
+# tree --json: verdicts, handover chain, counts; bad notes skipped.
+sed -i '' 's/^handovers:.*/handovers: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/' "$C"
+D=$(CLAUDE_CODE_SESSION_ID=dddddddd-dddd-dddd-dddd-dddddddddddd $FLOW new "$T/proj" "Deleted job")
+mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x" "$T/proj/session-flow-note/broken" "$T/p2/session-flow-note"
+touch "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x/dddddddd-dddd-dddd-dddd-dddddddddddd.jsonl"
+echo "no front matter" > "$T/proj/session-flow-note/broken/NOTE.md"
+J="$T/tree.json"
+$FLOW tree --json "$T/*/session-flow-note" > "$J" && ok "tree: runs" || bad "tree: runs"
+tq() { python3 - "$J" "$1" <<'PY2'
+import json, sys
+d = json.load(open(sys.argv[1]))
+jobs = {j["name"]: j for p in d["projects"] for j in p["jobs"]}
+print(eval(sys.argv[2]))
+PY2
+}
+[ "$(tq 'len(d["projects"])')" = 2 ] && ok "tree: one entry per root (glob)" || bad "tree: one entry per root (glob)"
+[ "$(tq 'jobs["Fix login bug"]["verdict"], jobs["Fix login bug"]["done"], jobs["Fix login bug"]["total"]')" = "('finished', 5, 5)" ] && ok "tree: finished job with counts" || bad "tree: finished job with counts"
+[ "$(tq 'jobs["Fix login bug"]["children"][0]["children"][1]["label"]')" = 1.2 ] && ok "tree: nested labels" || bad "tree: nested labels"
+[ "$(tq 'jobs["Other job"]["verdict"], jobs["Other job"]["waitingOn"]')" = "('waiting', 0)" ] && ok "tree: waiting verdict" || bad "tree: waiting verdict"
+[ "$(tq '[s["verdict"] for s in jobs["Folder limit"]["sessions"]]')" = "['handover', 'token-limit']" ] && ok "tree: handover chain then token-limit" || bad "tree: handover chain then token-limit: $(tq 'jobs["Folder limit"]["sessions"]')"
+[ "$(tq 'jobs["Deleted job"]["verdict"]')" = deleted ] && ok "tree: deleted (chat in trash, not done)" || bad "tree: deleted"
+[ "$(tq '"broken" in str(d)')" = False ] && ok "tree: bad note skipped" || bad "tree: bad note skipped"
+E=$(CLAUDE_CODE_SESSION_ID=eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee $FLOW new "$T/p2" "Live job")
+$FLOW tree --json "$T/p2/session-flow-note" > "$J"
+[ "$(tq 'jobs["Live job"]["verdict"]')" = running ] && ok "tree: running verdict" || bad "tree: running verdict"
+[ "$(tq 'd["projects"][0]["name"]')" = p2 ] && ok "tree: project name from folder" || bad "tree: project name from folder"
+
 echo; echo "$pass passed, $fail failed"; rm -rf "$T"; [ $fail -eq 0 ]

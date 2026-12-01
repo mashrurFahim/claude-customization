@@ -1,5 +1,11 @@
 # session-flow-buttons
 
+> **Replaced by the [session-flow plugin](../../plugins/session-flow).** It has this band (portable, with no `pbcopy`, `uuidgen` or iTerm2-only launcher), the session-flow skill and its Stop hook in one install:
+> ```
+> /plugin install session-flow@claude-skills
+> ```
+> Then uninstall this one (`/plugin uninstall session-flow-buttons@claude-skills`) so the band is not shown twice. This plugin stays in the marketplace for existing installs and gets no more changes.
+
 A Claude Code mod for the [session-flow](../../docs/session-flow.md) skill.
 
 When `flow.py` can't do a step by itself (in the desktop app, or when iTerm2 can't open a tab), it saves the step in `~/.claude/session-flow/pending/<session id>.json`. This mod shows each saved step as a band above the prompt:

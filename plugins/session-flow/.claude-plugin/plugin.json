@@ -1,0 +1,73 @@
+{
+  "name": "session-flow",
+  "version": "1.0.0",
+  "description": "One job per chat, with notes that roll up: split work into subtasks that run one at a time in fresh sessions, hand off at the token limit, and a band above the prompt for any step it can't do by itself",
+  "author": {
+    "name": "mashrurFahim"
+  },
+  "license": "MIT",
+  "keywords": [
+    "sessions",
+    "subtasks",
+    "handoff",
+    "notes",
+    "workflow"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "separation": {
+      "type": "boolean",
+      "title": "Account separation",
+      "description": "Keep some folders out of the terminal: protected folders get manual steps only, never terminal tabs",
+      "default": false
+    },
+    "protected_folders": {
+      "type": "string",
+      "title": "Protected folders",
+      "description": "With account separation on: folders that never get terminal tabs, separated by commas (~ allowed)",
+      "default": ""
+    },
+    "opener": {
+      "type": "string",
+      "title": "Terminal opener",
+      "description": "How new sessions open in the terminal: auto picks tmux, iTerm2 or Terminal.app, else prints the command",
+      "options": [
+        "auto",
+        "iterm",
+        "terminal",
+        "tmux",
+        "print"
+      ],
+      "default": "auto"
+    },
+    "auto_retire": {
+      "type": "boolean",
+      "title": "Auto-retire finished chats",
+      "description": "A finished chat moves to the trash once it exits",
+      "default": true
+    },
+    "trash_days": {
+      "type": "number",
+      "title": "Trash days",
+      "description": "Days a retired chat stays in the trash before it is deleted",
+      "default": 7
+    },
+    "token_limit": {
+      "type": "number",
+      "title": "Token limit",
+      "description": "Context size at which a session hands off to a fresh one",
+      "default": 250000
+    },
+    "tree_pane": {
+      "type": "string",
+      "title": "Job tree pane",
+      "description": "The pane that shows this project's jobs (/flow-tree): auto opens it when the chat is part of a job, manual only with /flow-tree, off never",
+      "options": [
+        "auto",
+        "manual",
+        "off"
+      ],
+      "default": "auto"
+    }
+  }
+}

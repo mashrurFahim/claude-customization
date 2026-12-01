@@ -1,6 +1,9 @@
 {
   "name": "session-flow-buttons",
-  "version": "0.1.0",
-  "description": "Buttons for the session-flow skill: when a step can't run by itself (desktop app, or no iTerm), a band above the prompt starts the next session, wakes the parent, or reminds you to delete the finished chat",
+  "version": "0.1.1",
+  "description": "Replaced by the session-flow plugin, which has this band plus the skill and Stop hook. Old buttons band for the session-flow skill, kept for existing installs",
+  "author": {
+    "name": "mashrurFahim"
+  },
   "types": "./types/index.d.ts"
 }

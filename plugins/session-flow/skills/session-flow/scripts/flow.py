@@ -1,0 +1,2112 @@
+#!/usr/bin/env python3
+"""session-flow: one job per session, subtasks one at a time, notes roll up to the root.
+
+Every "what runs next" decision is made here, never by Claude, so the order is always the same.
+
+  flow.py new <project-root> <job name> [--task TEXT]
+        Start a job: <project>/session-flow-note/<job>/NOTE.md. Prints the note path.
+  flow.py claim <note>
+        The running session takes this note (records its session id and terminal tab).
+  flow.py add <note> <subtask name> [--task TEXT]
+        Add the next subtask (a child note, status pending) under <note>. Prints its path.
+  flow.py split <note>
+        <note> waits; its first unfinished subtask starts in a new session.
+  flow.py finish <note>
+        <note> is done (refused while a subtask is open, or with no Result). Its Result rolls
+        up into the parent. Then the next subtask starts, or the parent wakes to roll up,
+        or the job is complete. Then this session is retired.
+  flow.py relay <note>
+        Token limit: a fresh session takes over the same note (refused while a subtask is
+        open, or with no Handoff). Then this session is retired.
+  flow.py retire [<session-id>]
+        Exit the session, then move its chat to the trash (kept trash_days days).
+  flow.py open-step <step-id> [--session <id>]
+        Do a step the session-flow band shows (start or wake) with the terminal opener.
+        Exit 0: done; exit 3: it must be done by hand (the command is printed).
+  flow.py goto <note | session-id> [--desktop]
+        Bring that chat's terminal tab to the front, or resume it in a new tab.
+        --desktop (or when no tab can be used): print "OPEN claude://code/continue?..."
+        when the desktop app knows the chat; else exit 3 with the resume command.
+  flow.py start <note> [--terminal | --desktop]
+        Start a pending subtask by hand (the job tree pane's Start chat). Only the next
+        subtask of a waiting parent, with no session yet and no sibling running.
+        Terminal: opens a tab (exit 0). Else prints "STEP {json}" with folder and first
+        message and exits 3.
+  flow.py status <note | project-root>
+        Show the tree with each note's status.
+  flow.py tree --json [<root> ...] [--cwd <dir>] [--pretty]
+        Print every job under the roots (session-flow-note folders, globs allowed) as JSON,
+        with a verdict per note and per session. With no roots: config "roots", else the
+        current folder's project. --cwd <dir> shows only the project <dir> belongs to.
+  flow.py index <project-root>
+        Rewrite session-flow-note/INDEX.md.
+  flow.py config [<key> [<value> | --unset]]
+        Show all settings, show one, set one (JSON or plain text), or reset one to default.
+  flow.py apply-userconfig '<json>'
+        The plugin's install answers -> config.json (first time: only non-defaults; later:
+        only answers that changed). Hand edits to config.json are kept otherwise.
+  flow.py doctor
+        Check this machine's setup and print fixes.
+  flow.py hook-stop
+        Stop hook: at the token limit, makes the session hand off (once).
+  flow.py tokens <transcript.jsonl>
+        Print the context size of a chat.
+  flow.py reap
+        Move every retired chat whose process has ended to the trash; empty old trash.
+
+Settings: <CLAUDE_CONFIG_DIR or ~/.claude>/session-flow/config.json (see `flow.py config`).
+Environment: FLOW_DRY=1 prints actions instead of opening, waking or retiring sessions.
+FLOW_MANUAL=1 prints manual steps (as in the desktop app). FLOW_TOKENS overrides the limit.
+FLOW_LOCK_TIMEOUT sets how long to wait for the notes lock (seconds, default 30).
+FLOW_DESKTOP_DIR overrides the desktop app's data folder (holding claude-code-sessions).
+"""
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
+HOME = os.path.expanduser("~")
+CONFIG = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
+STATE = os.path.join(CONFIG, "session-flow")
+TRASH = os.path.join(STATE, "trash")
+PROMPTS = os.path.join(STATE, "prompts")
+REAP_QUEUE = os.path.join(STATE, "retire.tsv")
+MARKERS = os.path.join(STATE, "warned")
+PENDING = os.path.join(STATE, "pending")
+SETTINGS = os.path.join(STATE, "config.json")
+NOTES_DIR = "session-flow-note"
+SELF = os.path.abspath(__file__)
+IS_MAC = sys.platform == "darwin"
+IS_WIN = os.name == "nt"
+
+DRY = os.environ.get("FLOW_DRY") == "1"
+FIELDS = ["job", "status", "session", "handovers", "iterm", "folder", "started", "updated"]
+SECTIONS = ["Task", "Gist in", "Work", "Result", "Gist out", "Children's results", "Handoff"]
+OPENERS = ("auto", "iterm", "terminal", "tmux", "print")
+FORCE_TERMINAL = False  # open-step: the band says this chat is drawn in a terminal
+NO_OFFER = False  # open-step: the step is already on the band; don't save it twice
+
+
+def die(msg, code=1):
+    print(f"flow: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def now():
+    return dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def slug(text):
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:50].strip("-") or "job"
+
+
+def sq(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def expand(p):
+    return os.path.realpath(os.path.abspath(os.path.expanduser(p)))
+
+
+def under(path, folder):
+    """True when <path> is <folder> or inside it (both resolved)."""
+    path, folder = expand(path), expand(folder).rstrip(os.sep) or os.sep
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def write_atomic(path, text):
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+# ---------- settings ----------
+
+DEFAULTS = {
+    "token_limit": 250_000,       # tokens of context before a session hands off
+    "folder_limits": {},          # {"<folder>": tokens}: a different limit inside a folder
+    "note_root": "git",           # where a chat's notes live: "git" (git root, else the folder),
+                                  # "folder" (the chat's folder), or one fixed folder path
+    "separation": {"enabled": False, "protected": []},  # protected folders: manual steps only
+    "opener": "auto",             # auto | iterm | terminal | tmux | print
+    "iterm_profile": "",          # iTerm2 profile for new tabs ("" = default profile)
+    "launcher": "",               # optional external opener script (see SKILL.md)
+    "auto_retire": True,          # finished chats go to the trash once they exit
+    "trash_days": 7,
+    "roots": [],                  # session-flow-note folders for `tree --json` (globs allowed)
+    "project_folders": [],        # parent folders whose direct subfolders are projects
+}
+CONFIG_HELP = {
+    "token_limit": "context size (tokens) at which a session hands off to a fresh one",
+    "folder_limits": 'per-folder token limits, e.g. {"~/big-repo": 400000}',
+    "note_root": '"git" (default), "folder", or a fixed folder for all notes',
+    "separation": 'protected folders never get terminal tabs, e.g. {"enabled": true, "protected": ["~/Work/Company"]}',
+    "opener": "how new sessions open in the terminal: auto, iterm, terminal, tmux or print",
+    "iterm_profile": "iTerm2 profile name for new tabs (empty = default profile)",
+    "launcher": "path to an external opener script (open/focus interface); empty = built in",
+    "auto_retire": "move a finished chat to the trash once it exits",
+    "trash_days": "days a retired chat stays in the trash",
+    "roots": 'session-flow-note folders shown by tree --json, e.g. ["~/code/*/session-flow-note"]',
+    "project_folders": 'folders whose subfolders are projects, e.g. ["~/Work/Personal"]',
+}
+_CFG = None
+
+
+def read_config_file():
+    """(dict, error) from config.json. A missing file is no error."""
+    try:
+        with open(SETTINGS) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return {}, "config.json is not a JSON object"
+        return data, ""
+    except FileNotFoundError:
+        return {}, ""
+    except (OSError, ValueError) as e:
+        return {}, f"config.json can't be read: {e}"
+
+
+def cfg():
+    """Settings merged over DEFAULTS. A bad file or bad value falls back to the default."""
+    global _CFG
+    if _CFG is None:
+        data, _ = read_config_file()
+        out = json.loads(json.dumps(DEFAULTS))
+        for k, v in data.items():
+            if k not in DEFAULTS:
+                out[k] = v
+            elif valid(k, v):
+                out[k] = dict(DEFAULTS[k], **v) if isinstance(DEFAULTS[k], dict) and k == "separation" else v
+        _CFG = out
+    return _CFG
+
+
+def valid(key, v):
+    d = DEFAULTS.get(key)
+    if key == "opener":
+        return v in OPENERS
+    if key == "separation":
+        return (isinstance(v, dict) and isinstance(v.get("enabled", False), bool)
+                and isinstance(v.get("protected", []), list))
+    if key == "folder_limits":
+        return isinstance(v, dict) and all(isinstance(x, int) and x > 0 for x in v.values())
+    if isinstance(d, bool):
+        return isinstance(v, bool)
+    if isinstance(d, int):
+        return isinstance(v, int) and not isinstance(v, bool) and v > 0
+    if isinstance(d, list):
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
+    if isinstance(d, str):
+        return isinstance(v, str)
+    return True
+
+
+def protected(folder):
+    sep = cfg()["separation"]
+    if not sep.get("enabled") or not folder:
+        return False
+    return any(under(folder, p) for p in sep.get("protected", []) if p)
+
+
+def trash_days():
+    return cfg()["trash_days"]
+
+
+# ---------- locks ----------
+
+_HELD = {}
+
+
+@contextlib.contextmanager
+def file_lock(path):
+    """Exclusive lock on <path> across processes: flock on POSIX, a lock folder elsewhere.
+    Re-entrant inside one process."""
+    path = os.path.abspath(path)
+    key = (path, threading.get_ident())
+    if _HELD.get(key):
+        _HELD[key] += 1
+        try:
+            yield
+        finally:
+            _HELD[key] -= 1
+        return
+    timeout = float(os.environ.get("FLOW_LOCK_TIMEOUT") or 30)
+    deadline = time.time() + timeout
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = None
+    lockdir = path + ".d"
+    if fcntl:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    os.close(fd)
+                    die(f"another flow command holds {path}; try again", 75)
+                time.sleep(0.05)
+    else:
+        while True:
+            try:
+                os.mkdir(lockdir)
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(lockdir) > 120:
+                        os.rmdir(lockdir)  # left by a crashed run
+                        continue
+                except OSError:
+                    pass
+                if time.time() > deadline:
+                    die(f"another flow command holds {lockdir}; try again", 75)
+                time.sleep(0.05)
+    _HELD[key] = 1
+    try:
+        yield
+    finally:
+        _HELD.pop(key, None)
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        else:
+            with contextlib.suppress(OSError):
+                os.rmdir(lockdir)
+
+
+def notes_lock(path):
+    """The lock for every note in one project's session-flow-note folder."""
+    p = os.path.abspath(path)
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    while True:
+        if os.path.basename(d) == NOTES_DIR:
+            return file_lock(os.path.join(d, ".flow.lock"))
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    base = os.path.join(p if os.path.isdir(p) else os.path.dirname(p), NOTES_DIR)
+    return file_lock(os.path.join(base, ".flow.lock"))
+
+
+# ---------- notes ----------
+
+class Note:
+    def __init__(self, path):
+        path = os.path.abspath(path)
+        if os.path.isdir(path):
+            path = os.path.join(path, "NOTE.md")
+        if not os.path.isfile(path):
+            die(f"no note at {path}", 2)
+        self.path = path
+        self.dir = os.path.dirname(path)
+        with open(path) as f:
+            text = f.read()
+        m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n(.*)", text, re.S)
+        if not m:
+            die(f"{path} has no front matter", 2)
+        self.meta = {}
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                self.meta[k.strip()] = v.strip()
+        self.body = m.group(2)
+
+    def __getitem__(self, k):
+        return self.meta.get(k, "")
+
+    def set(self, **kw):
+        self.meta.update({k: str(v) for k, v in kw.items()})
+        self.meta["updated"] = now()
+
+    def save(self):
+        keys = FIELDS + [k for k in self.meta if k not in FIELDS]
+        head = "\n".join(f"{k}: {self.meta.get(k, '')}" for k in keys)
+        write_atomic(self.path, f"---\n{head}\n---\n{self.body}")
+
+    def section(self, name):
+        m = re.search(rf"^## {re.escape(name)}\n(.*?)(?=^## |\Z)", self.body, re.S | re.M)
+        if not m:
+            return ""
+        text = re.sub(r"<!--.*?-->", "", m.group(1), flags=re.S)
+        return text.strip()
+
+    def append(self, name, text):
+        pat = rf"(^## {re.escape(name)}\n)(.*?)(?=^## |\Z)"
+        m = re.search(pat, self.body, re.S | re.M)
+        if not m:
+            self.body = self.body.rstrip() + f"\n\n## {name}\n{text.strip()}\n"
+            return
+        old = m.group(2).rstrip()
+        new = (old + "\n\n" if old else "") + text.strip() + "\n\n"
+        self.body = self.body[: m.start(2)] + new + self.body[m.end(2):]
+
+    @property
+    def name(self):
+        return self["job"]
+
+    def parent(self):
+        p = os.path.join(os.path.dirname(self.dir), "NOTE.md")
+        return Note(p) if os.path.isfile(p) else None
+
+    def children(self):
+        out = []
+        for d in os.listdir(self.dir):
+            if re.match(r"^\d+-", d) and os.path.isfile(os.path.join(self.dir, d, "NOTE.md")):
+                out.append((int(d.split("-", 1)[0]), Note(os.path.join(self.dir, d))))
+        return [n for _, n in sorted(out, key=lambda t: t[0])]
+
+    def open_children(self):
+        return [c for c in self.children() if c["status"] != "done"]
+
+    def root(self):
+        n = self
+        while n.parent():
+            n = n.parent()
+        return n
+
+    def label(self):
+        """1.2.1-style position, '' for the root."""
+        parts, n = [], self
+        while n.parent():
+            parts.append(os.path.basename(n.dir).split("-", 1)[0])
+            n = n.parent()
+        return ".".join(reversed(parts))
+
+    def project(self):
+        return os.path.dirname(os.path.dirname(self.root().dir))
+
+    def where(self):
+        return self["folder"] or self.project()
+
+    def title(self):
+        return f"{self.label() or 'root'} {self.name}"
+
+
+def new_note_text(job, folder, task="", status="pending"):
+    meta = {"job": job, "status": status, "session": "", "handovers": "", "iterm": "", "folder": folder,
+            "started": now(), "updated": now()}
+    head = "\n".join(f"{k}: {meta[k]}" for k in FIELDS)
+    hints = {
+        "Task": task.strip() or "<!-- What this session must do, and when it is done. -->",
+        "Gist in": "<!-- Filled in by flow.py: what the step before this one left for it. -->",
+        "Work": "<!-- Short log while working: what was done, decisions, files. -->",
+        "Result": "<!-- Required before finish: what was delivered, where it is, how to use it. -->",
+        "Gist out": "<!-- What the next step needs from this one, in a few lines. -->",
+        "Children's results": "<!-- Filled in by flow.py as each subtask finishes. -->",
+        "Handoff": "<!-- Only at the token limit: where the work stands and what to do next. -->",
+    }
+    body = f"# {job}\n\n" + "".join(f"## {s}\n{hints[s]}\n\n" for s in SECTIONS)
+    return f"---\n{head}\n---\n{body}"
+
+
+def git_root(cwd):
+    try:
+        r = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.strip():
+            return os.path.normpath(r.stdout.strip())
+    except Exception:
+        pass
+    return ""
+
+
+def project_root(cwd):
+    return git_root(cwd) or cwd
+
+
+def notes_home(folder):
+    """The folder whose session-flow-note/ holds the notes for work in <folder> (note_root)."""
+    nr = cfg()["note_root"] or "git"
+    if nr == "git":
+        return project_root(folder)
+    if nr == "folder":
+        return os.path.abspath(folder)
+    return expand(nr)
+
+
+def note_bases(cwd):
+    """Every session-flow-note folder a chat in <cwd> may own a note in, nearest first."""
+    out = []
+    cands = [notes_home(cwd), cwd_project(cwd)[0]]
+    d = expand(cwd)
+    while True:
+        cands.append(d)
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    for c in cands:
+        b = os.path.join(c, NOTES_DIR)
+        if os.path.isdir(b) and b not in out:
+            out.append(b)
+    return out
+
+
+def find_note_for_session(cwd, sid):
+    if not sid:
+        return None
+    for base in note_bases(cwd):
+        for d, _, files in os.walk(base):
+            if "NOTE.md" not in files:
+                continue
+            p = os.path.join(d, "NOTE.md")
+            try:
+                with open(p) as f:
+                    head = f.read(800)
+            except (OSError, UnicodeDecodeError):
+                continue
+            if re.search(rf"^session: {re.escape(sid)}\s*$", head, re.M):
+                return Note(p)
+    return None
+
+
+def ensure_gitignored(project):
+    """Notes are local to this machine: add session-flow-note/ to the repo's .gitignore.
+    Only inside a git work tree; does nothing when a rule (any .gitignore, global
+    excludes or .git/info/exclude) already ignores the folder."""
+    try:
+        top = git_root(project)
+        if not top:
+            return
+        r = subprocess.run(["git", "-C", project, "check-ignore", "-q", "--no-index",
+                            NOTES_DIR + "/"], capture_output=True, timeout=5)
+        if r.returncode == 0:
+            return
+        gi = os.path.join(top, ".gitignore")
+        text = open(gi).read() if os.path.exists(gi) else ""
+        rel = os.path.relpath(os.path.realpath(os.path.join(project, NOTES_DIR)),
+                              os.path.realpath(top)).replace(os.sep, "/")
+        line = rel + "/"
+        with open(gi, "a") as f:
+            if text and not text.endswith("\n"):
+                f.write("\n")
+            f.write(("\n" if text else "") + "# session-flow notes are local to this machine\n" + line + "\n")
+        log(f"gitignore: added {line} to {gi}")
+    except Exception:
+        pass
+
+
+# ---------- index ----------
+
+def write_index(project):
+    base = os.path.join(project, NOTES_DIR)
+    if not os.path.isdir(base):
+        return
+    open_jobs, done_jobs = [], []
+    for d in sorted(os.listdir(base)):
+        p = os.path.join(base, d, "NOTE.md")
+        if not os.path.isfile(p):
+            continue
+        n = Note(p)
+        working = [x for x in walk(n) if x["status"] in ("working", "waiting")]
+        where = working[-1] if working else n
+        line = f"- **{n.name}** ({n['started'][:10]}): [{d}/NOTE.md]({d}/NOTE.md)"
+        if n["status"] == "done":
+            done_jobs.append(line + f", done {n['updated'][:10]}")
+        else:
+            pos = where.label() or "root"
+            open_jobs.append(line + f", now at {pos} {where.name} ({where['status']})")
+    text = ("# Session flow\n\nOne line per job. Open a job's NOTE.md for everything about it.\n\n"
+            "## Open\n" + ("\n".join(open_jobs) or "Nothing open.") +
+            "\n\n## Done\n" + ("\n".join(done_jobs) or "Nothing yet.") + "\n")
+    write_atomic(os.path.join(base, "INDEX.md"), text)
+
+
+def walk(n):
+    yield n
+    for c in n.children():
+        yield from walk(c)
+
+
+def tree(n, depth=0):
+    mark = {"done": "x", "working": ">", "waiting": "~", "pending": " "}.get(n["status"], "?")
+    lab = n.label()
+    print(f"{'  ' * depth}[{mark}] {lab + ' ' if lab else ''}{n.name} ({n['status']})")
+    for c in n.children():
+        tree(c, depth + 1)
+
+
+# ---------- openers: terminal tabs ----------
+#
+# A tab is stored in a note's `iterm` field as a ref: a bare id is an iTerm2 session id
+# (older notes), "terminal:<tty>" a Terminal.app tab, "tmux:<pane id>" a tmux pane.
+
+def run(argv, input=None, label=None, env=None):
+    """Run a command (or, under FLOW_DRY, print it). Returns (exit code, stdout)."""
+    if DRY:
+        print("DRY run: " + (label or shlex.join(argv)))
+        return 0, "dry"
+    try:
+        r = subprocess.run(argv, input=input, capture_output=True, text=True, timeout=30, env=env)
+        return r.returncode, r.stdout.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return 127, str(e)
+
+
+def clean_env():
+    """This environment minus the calling chat's own markers. osascript can launch iTerm2 or
+    Terminal.app, and an app it launches inherits this environment: a new chat there would see
+    CLAUDE_CODE_CHILD_SESSION and CLAUDE_PID and act as a child (no transcript saved)."""
+    return {k: v for k, v in os.environ.items()
+            if not (k.startswith("CLAUDE_CODE_") or k in ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT"))}
+
+
+def osa(name, *args):
+    code, out = run(["osascript", "-", *args], input=OSA[name],
+                    label=f"osascript {name} {shlex.join(args)}", env=clean_env())
+    return out if code == 0 else ""
+
+
+OSA = {
+    "iterm-new": '''on run argv
+  set cmd to item 1 of argv
+  set prof to item 2 of argv
+  set tabTitle to item 3 of argv
+  tell application "iTerm2"
+    activate
+    if (count of windows) is 0 then
+      try
+        set w to (create window with profile prof)
+      on error
+        set w to (create window with default profile)
+      end try
+    else
+      set w to current window
+      try
+        tell w to create tab with profile prof
+      on error
+        tell w to create tab with default profile
+      end try
+    end if
+    set s to current session of w
+    tell s
+      if tabTitle is not "" then set name to tabTitle
+      write text cmd
+    end tell
+    return id of s
+  end tell
+end run''',
+    "iterm-write": '''on run argv
+  set target to item 1 of argv
+  set msg to item 2 of argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if (id of s as text) is target then
+            tell s to write text msg
+            return "ok"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run''',
+    "iterm-close": '''on run argv
+  set target to item 1 of argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if (id of s as text) is target then
+            tell s to close
+            return "ok"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run''',
+    "iterm-focus": '''on run argv
+  set target to item 1 of argv
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if (id of s as text) is target then
+            select w
+            tell t to select
+            tell s to select
+            activate
+            return "ok"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run''',
+    "terminal-new": '''on run argv
+  set cmd to item 1 of argv
+  tell application "Terminal"
+    activate
+    set t to do script cmd
+    return tty of t
+  end tell
+end run''',
+    "terminal-write": '''on run argv
+  set target to item 1 of argv
+  set msg to item 2 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if (tty of t) is target then
+          do script msg in t
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run''',
+    "terminal-close": '''on run argv
+  set target to item 1 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if (tty of t) is target then
+          if (count of tabs of w) is 1 then close w
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run''',
+    "terminal-focus": '''on run argv
+  set target to item 1 of argv
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if (tty of t) is target then
+          set selected of t to true
+          set index of w to 1
+          activate
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end tell
+  return "missing"
+end run''',
+}
+
+
+def iterm_installed():
+    return any(os.path.isdir(p) for p in ("/Applications/iTerm.app",
+                                         os.path.join(HOME, "Applications", "iTerm.app")))
+
+
+def launcher():
+    p = os.path.expanduser(cfg().get("launcher") or "")
+    return p if p and os.path.isfile(p) and os.access(p, os.X_OK) else ""
+
+
+def opener():
+    """The opener new sessions use: config "opener", or auto-detected from where this chat runs."""
+    o = cfg()["opener"]
+    if o != "auto":
+        return o
+    if launcher():
+        return "launcher"
+    env = os.environ
+    if env.get("TMUX"):
+        return "tmux"
+    if IS_MAC:
+        if env.get("ITERM_SESSION_ID") or env.get("TERM_PROGRAM") == "iTerm.app":
+            return "iterm"
+        if env.get("TERM_PROGRAM") == "Apple_Terminal":
+            return "terminal"
+        return "iterm" if iterm_installed() else "terminal"
+    return "print"
+
+
+def own_tty():
+    """The tty of the terminal this chat runs in (walks up the process tree), or ''."""
+    if IS_WIN:
+        return ""
+    pid = os.getpid()
+    for _ in range(12):
+        try:
+            r = subprocess.run(["ps", "-o", "tty=,ppid=", "-p", str(pid)],
+                               capture_output=True, text=True, timeout=5)
+            parts = r.stdout.split()
+        except Exception:
+            return ""
+        if len(parts) < 2:
+            return ""
+        tty, ppid = parts[0], parts[1]
+        if tty not in ("?", "??", "-"):
+            return tty if tty.startswith("/dev/") else "/dev/" + tty
+        if ppid in ("0", "1"):
+            return ""
+        pid = int(ppid)
+    return ""
+
+
+def current_tab():
+    """A ref for the terminal tab this chat runs in, or '' when unknown."""
+    env = os.environ
+    if env.get("TMUX_PANE"):
+        return "tmux:" + env["TMUX_PANE"]
+    it = env.get("ITERM_SESSION_ID", "")
+    if it:
+        return it.split(":", 1)[1] if ":" in it else it
+    if env.get("TERM_PROGRAM") == "Apple_Terminal":
+        t = own_tty()
+        return "terminal:" + t if t else ""
+    return ""
+
+
+def tab_kind(ref):
+    if not ref:
+        return "", ""
+    for k in ("terminal", "tmux"):
+        if ref.startswith(k + ":"):
+            return k, ref[len(k) + 1:]
+    return "iterm", ref
+
+
+def open_tab(folder, cmd, title=""):
+    """Open a new tab in <folder> running <cmd> with the current opener. Returns its ref, or ''."""
+    o = opener()
+    full = f"cd {sq(folder)} && {cmd}"
+    if o == "iterm":
+        return osa("iterm-new", full, cfg()["iterm_profile"], title)
+    if o == "terminal":
+        t = osa("terminal-new", full)
+        return "terminal:" + t if t else ""
+    if o == "tmux":
+        code, pane = run(["tmux", "new-window", "-P", "-F", "#{pane_id}", "-c", folder,
+                          "-n", (title or "claude")[:30]])
+        if code != 0 or not pane:
+            return ""
+        run(["tmux", "send-keys", "-t", pane, "-l", full])
+        run(["tmux", "send-keys", "-t", pane, "Enter"])
+        return "tmux:" + pane
+    return ""
+
+
+def write_tab(ref, text):
+    kind, tid = tab_kind(ref)
+    text = text.replace("\n", " ")
+    if kind == "iterm" and IS_MAC:
+        return osa("iterm-write", tid, text) in ("ok", "dry")
+    if kind == "terminal" and IS_MAC:
+        return osa("terminal-write", tid, text) in ("ok", "dry")
+    if kind == "tmux" and tab_alive(ref):
+        a, _ = run(["tmux", "send-keys", "-t", tid, "-l", text])
+        b, _ = run(["tmux", "send-keys", "-t", tid, "Enter"])
+        return a == 0 and b == 0
+    return False
+
+
+def close_tab(ref):
+    kind, tid = tab_kind(ref)
+    if kind == "iterm" and IS_MAC:
+        osa("iterm-close", tid)
+    elif kind == "terminal" and IS_MAC:
+        osa("terminal-close", tid)
+    elif kind == "tmux":
+        run(["tmux", "kill-pane", "-t", tid])
+
+
+def focus_tab(ref):
+    kind, tid = tab_kind(ref)
+    if kind == "iterm" and IS_MAC:
+        return osa("iterm-focus", tid) in ("ok", "dry")
+    if kind == "terminal" and IS_MAC:
+        return osa("terminal-focus", tid) in ("ok", "dry")
+    if kind == "tmux" and tab_alive(ref):
+        a, _ = run(["tmux", "select-window", "-t", tid])
+        b, _ = run(["tmux", "select-pane", "-t", tid])
+        return a == 0 and b == 0
+    return False
+
+
+def tab_alive(ref):
+    kind, tid = tab_kind(ref)
+    if kind == "tmux":
+        if DRY:
+            return True
+        code, out = run(["tmux", "display-message", "-p", "-t", tid, "#{pane_id}"])
+        return code == 0 and out == tid
+    return bool(ref)
+
+
+def claude_cmd(prompt_file, session_id="", resume=""):
+    flag = f"--resume {resume}" if resume else f"--session-id {session_id}"
+    return f"claude {flag} \"$(cat {sq(prompt_file)})\""
+
+
+# ---------- sessions: open, wake, retire ----------
+
+def mode(folder=""):
+    """terminal: flow.py opens and wakes tabs itself. manual: it prints a step for the user."""
+    if os.environ.get("FLOW_MANUAL") == "1":
+        return "manual"
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") != "cli" and not FORCE_TERMINAL:
+        return "manual"
+    if protected(folder):
+        return "manual"
+    if opener() == "print" or IS_WIN:
+        return "manual"
+    return "terminal"
+
+
+def start_prompt(note, why):
+    lines = {
+        "start": "Start this subtask.",
+        "wake": "All your subtasks are done and their results are in your note under "
+                "\"Children's results\". Roll them up and finish.",
+        "relay": "The previous session hit the token limit. Continue from the Handoff section.",
+    }
+    return f"Run the session-flow skill. Your note: {note.path}\n{lines[why]}"
+
+
+def save_prompt(name, prompt):
+    os.makedirs(PROMPTS, exist_ok=True)
+    pf = os.path.join(PROMPTS, f"{name}.md")
+    with open(pf, "w") as f:
+        f.write(prompt + "\n")
+    return pf
+
+
+def open_session(note, why, parent_sid=""):
+    """Start a new session on <note>. Returns True when it was opened automatically."""
+    prompt = start_prompt(note, why)
+    folder = note.where()
+    title = f"[{note.root().name[:24]}] {note.label() or 'root'} {note.name[:30]}"
+    if DRY:
+        print(f"DRY open ({why}): {note.path}")
+    if mode(folder) == "terminal":
+        sid = str(uuid.uuid4())
+        pf = save_prompt(sid, prompt) if not DRY else os.path.join(PROMPTS, f"{sid}.md")
+        ref, how = "", opener()
+        if how == "launcher":
+            code, out = run([launcher(), "open", folder, pf, sid, parent_sid, title])
+            ref = out.splitlines()[-1] if code == 0 and out else ""
+            if code == 3:
+                how = ""  # the launcher keeps this folder out of the terminal
+        else:
+            ref = open_tab(folder, claude_cmd(pf, session_id=sid), title)
+        if ref:
+            if not DRY:
+                note.set(session=sid, iterm=ref)
+                note.save()
+                print(f"OPENED {note.title()} in a new {how} tab ({sid})")
+            return True
+        if how:
+            print(f"flow: the {how} opener could not open a tab; falling back to a manual step",
+                  file=sys.stderr)
+    offer({"kind": "start", "title": note.title(), "folder": folder,
+           "prompt": prompt, "note": note.path})
+    one = prompt.replace("\n", " ")
+    print("MANUAL STEP for the user: start a new Claude chat in\n"
+          f"  {folder}\nand send this as the first message:\n  {one}\n"
+          f"(In a terminal: cd {sq(folder)} && claude {sq(one)}\n"
+          " In the desktop app, the session-flow band above the prompt has a button for this.)")
+    return False
+
+
+def offer(step):
+    """Leave a step for the session-flow band: a button for it above this chat's prompt."""
+    me = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if DRY or not me or NO_OFFER:
+        return
+    os.makedirs(PENDING, exist_ok=True)
+    p = os.path.join(PENDING, f"{me}.json")
+    with file_lock(p + ".lock"):
+        try:
+            with open(p) as f:
+                data = json.load(f)
+            if not isinstance(data.get("steps"), list):
+                raise ValueError
+        except Exception:
+            data = {"steps": []}
+        step = dict(step, id=f"{step['kind']}-{len(data['steps']) + 1}", at=now())
+        data["steps"].append(step)
+        write_atomic(p, json.dumps(data, indent=1))
+
+
+def wake(parent):
+    prompt = start_prompt(parent, "wake")
+    folder = parent.where()
+    if DRY:
+        print(f"DRY wake: {parent.path}")
+    if mode(folder) == "terminal":
+        ref, sid = parent["iterm"], parent["session"]
+        if ref and sid and (DRY or pid_of(sid)):
+            if write_tab(ref, prompt):
+                print(f"WOKE {parent.title()} in its tab")
+                return
+        if sid:
+            pf = save_prompt(f"wake-{sid}", prompt) if not DRY else os.path.join(PROMPTS, f"wake-{sid}.md")
+            how = opener()
+            if how == "launcher":
+                how = "iterm"  # the launcher only opens new chats; resume with iTerm2 directly
+                tab = osa("iterm-new", f"cd {sq(folder)} && {claude_cmd(pf, resume=sid)}",
+                          cfg()["iterm_profile"], "")
+            else:
+                tab = open_tab(folder, claude_cmd(pf, resume=sid))
+            if tab:
+                if not DRY:
+                    parent.set(iterm=tab)
+                    parent.save()
+                print(f"WOKE {parent.title()} (resumed in a new {how} tab)")
+                return
+    offer({"kind": "wake", "title": parent.title(), "session": parent["session"],
+           "folder": folder, "prompt": prompt, "note": parent.path})
+    one = prompt.replace("\n", " ")
+    resume = (f"\n(If that chat is closed, in a terminal: cd {sq(folder)} && claude --resume "
+              f"{parent['session']} {sq(one)})") if parent["session"] else ""
+    print("MANUAL STEP for the user: go back to the chat for "
+          f"\"{parent.name}\" and send:\n  {one}{resume}\n"
+          "(In the desktop app, the session-flow band above the prompt wakes it for you, "
+          "or has a button for it.)")
+
+
+def pid_alive(pid):
+    if IS_WIN:
+        try:
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+            if h:
+                ctypes.windll.kernel32.CloseHandle(h)
+                return True
+            return False
+        except Exception:
+            return True
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def pid_of(sid):
+    d = os.path.join(CONFIG, "sessions")
+    if not sid or not os.path.isdir(d):
+        return None
+    for f in os.listdir(d):
+        if not f.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, f)) as fh:
+                data = json.load(fh)
+        except Exception:
+            continue
+        if data.get("sessionId") == sid:
+            try:
+                pid = int(data.get("pid") or f[:-5])
+            except ValueError:
+                return None
+            return pid if pid_alive(pid) else None
+    return None
+
+
+def find_chat(sid):
+    base = os.path.join(CONFIG, "projects")
+    if not os.path.isdir(base):
+        return None
+    for d in os.listdir(base):
+        p = os.path.join(base, d, f"{sid}.jsonl")
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def detach(*args):
+    kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "stdin": subprocess.DEVNULL}
+    if IS_WIN:
+        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen([sys.executable, SELF, *args], **kw)
+
+
+def retire(sid, tab="", auto_exit=False):
+    """Retire a session. A finished chat is left open: the user types /exit (terminal) or deletes
+    it (desktop), and its history goes to the trash once its process ends. With auto_exit (relay,
+    or the user asked to delete a chat), the terminal tab gets /exit typed into it and is closed."""
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", sid or ""):
+        die(f"bad session id: {sid!r}", 2)
+    term = mode() == "terminal"
+    # A CLI chat is told to /exit even when no tab can be automated (print opener, Linux without tmux).
+    cli = term or os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "cli"
+    keep = not cfg()["auto_retire"] and not auto_exit
+    if DRY:
+        print(f"DRY retire: {sid}")
+        if not (term and tab and auto_exit):
+            print(retire_step(cli, keep))
+        return
+    if keep:
+        print(retire_step(cli, keep))
+        return
+    os.makedirs(STATE, exist_ok=True)
+    with file_lock(REAP_QUEUE + ".lock"):
+        with open(REAP_QUEUE, "a") as f:
+            f.write(f"{sid}\t{tab}\t{now()}\n")
+    if term and tab and auto_exit:
+        # Detached: let this turn end, type /exit into the tab, wait for the process, close the tab.
+        detach("_exit-tab", sid, tab)
+        print("RETIRING: this chat exits in a few seconds; its history goes to the trash (kept "
+              f"{trash_days()} days).")
+    else:
+        # Detached: wait until the user ends this chat, then move it to the trash.
+        detach("_reap-wait", sid)
+        if not cli:
+            offer({"kind": "delete", "title": "this chat"})
+        print(retire_step(cli, keep))
+
+
+def retire_step(term, keep=False):
+    if keep:
+        return ("MANUAL STEP for the user: this chat's work is saved in its note. You can close "
+                "this chat now (auto_retire is off, so its history stays where it is).")
+    if term:
+        return ("MANUAL STEP for the user: this chat's work is saved in its note. Type /exit to "
+                f"close this chat; its history then goes to the trash (kept {trash_days()} days).")
+    return ("MANUAL STEP for the user: this chat's work is saved in its note. "
+            "You can delete this chat now.")
+
+
+def exit_tab(sid, tab):
+    time.sleep(6)
+    if pid_of(sid):
+        write_tab(tab, "/exit")
+        for _ in range(60):
+            if not pid_of(sid):
+                break
+            time.sleep(1)
+    if not pid_of(sid):
+        time.sleep(1)
+        close_tab(tab)
+    reap()
+
+
+def reap_wait(sid):
+    for _ in range(3600):
+        if not pid_of(sid):
+            break
+        time.sleep(2)
+    reap()
+
+
+def reap():
+    if os.path.isfile(REAP_QUEUE):
+        with file_lock(REAP_QUEUE + ".lock"):
+            keep = []
+            with open(REAP_QUEUE) as fh:
+                lines = fh.readlines()
+            for line in lines:
+                parts = line.rstrip("\n").split("\t")
+                if not parts or not parts[0]:
+                    continue
+                sid = parts[0]
+                if pid_of(sid):
+                    keep.append(line)
+                    continue
+                src = find_chat(sid)
+                if src:
+                    dest = os.path.join(TRASH, dt.date.today().isoformat(),
+                                        os.path.basename(os.path.dirname(src)))
+                    os.makedirs(dest, exist_ok=True)
+                    shutil.move(src, os.path.join(dest, os.path.basename(src)))
+                    side = src[:-6]  # the chat's own folder, if any
+                    if os.path.isdir(side):
+                        shutil.move(side, os.path.join(dest, os.path.basename(side)))
+                    log(f"trashed {sid} from {os.path.basename(os.path.dirname(src))}")
+            write_atomic(REAP_QUEUE, "".join(keep))
+    # Empty trash older than trash_days.
+    if os.path.isdir(TRASH):
+        cutoff = dt.date.today() - dt.timedelta(days=trash_days())
+        for d in os.listdir(TRASH):
+            try:
+                if dt.date.fromisoformat(d) < cutoff:
+                    shutil.rmtree(os.path.join(TRASH, d))
+                    log(f"emptied trash {d}")
+            except ValueError:
+                pass
+
+
+def log(msg):
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        with open(os.path.join(STATE, "flow.log"), "a") as f:
+            f.write(f"{now()} {msg}\n")
+    except OSError:
+        pass
+
+
+# ---------- tokens ----------
+
+def limit(cwd=""):
+    """FLOW_TOKENS, else the deepest folder_limits entry for cwd, else token_limit."""
+    if os.environ.get("FLOW_TOKENS"):
+        return int(os.environ["FLOW_TOKENS"])
+    c = cfg()
+    best, best_len = None, -1
+    for folder, n in (c.get("folder_limits") or {}).items():
+        f = expand(folder)
+        if cwd and under(cwd, f) and len(f) > best_len:
+            best, best_len = n, len(f)
+    return int(best if best is not None else c["token_limit"])
+
+
+def context_tokens(transcript):
+    """Context size after the last model call: its input, cache reads and cache writes."""
+    try:
+        size = os.path.getsize(transcript)
+        with open(transcript, "rb") as f:
+            f.seek(max(0, size - 2_000_000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        if '"usage"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("isSidechain"):
+            continue
+        u = (d.get("message") or {}).get("usage")
+        if u:
+            return (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                    + u.get("cache_creation_input_tokens", 0))
+    return 0
+
+
+def hook_stop():
+    try:
+        data = json.load(sys.stdin)
+    except Exception:
+        return
+    if data.get("stop_hook_active"):
+        return
+    sid = data.get("session_id", "")
+    cwd = data.get("cwd") or os.getcwd()
+    tokens = context_tokens(data.get("transcript_path", ""))
+    lim = limit(cwd)
+    if tokens < lim or not sid:
+        return
+    marker = os.path.join(MARKERS, sid)
+    if os.path.exists(marker):
+        return
+    note = find_note_for_session(cwd, sid)
+    if note and note.open_children():
+        return  # live branches: this session waits for its subtasks, no handoff
+    if note and note["status"] == "done":
+        return  # finished: it is being retired, nothing to hand off
+    os.makedirs(MARKERS, exist_ok=True)
+    open(marker, "w").close()
+    k = f"{tokens // 1000}K"
+    py = "python" if IS_WIN else "python3"
+    if note:
+        reason = (f"session-flow: this chat is at {k} tokens (limit {lim // 1000}K). Hand off now, "
+                  f"as the session-flow skill says under 'Token limit': write the Handoff section "
+                  f"of {note.path}, then run: {py} \"{SELF}\" relay \"{note.path}\"")
+    else:
+        reason = (f"session-flow: this chat is at {k} tokens (limit {lim // 1000}K) and is not in a "
+                  f"session-flow job. Follow the session-flow skill's 'Token limit' step for a chat "
+                  f"with no note: start a job for it, write its Handoff, then relay.")
+    print(json.dumps({"decision": "block", "reason": reason}))
+
+
+def safe_hook():
+    """A Stop hook must never fail the chat: any error means no handoff this time."""
+    try:
+        hook_stop()
+    except (Exception, SystemExit) as e:
+        log(f"hook-stop error: {e!r}")
+
+
+# ---------- commands ----------
+
+def opt(args, name):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            die(f"{name} needs a value", 2)
+        return args[i + 1]
+    return ""
+
+
+def cmd_new(args):
+    if len(args) < 2:
+        die("usage: new <project-root> <job name> [--task TEXT]", 2)
+    folder, job = os.path.abspath(args[0]), args[1]
+    task = opt(args, "--task")
+    if not os.path.isdir(folder):
+        die(f"no such folder: {folder}", 2)
+    nr = cfg()["note_root"]
+    project = folder if nr in ("git", "folder", "") else notes_home(folder)
+    os.makedirs(project, exist_ok=True)
+    base = os.path.join(project, NOTES_DIR)
+    os.makedirs(base, exist_ok=True)
+    ensure_gitignored(project)
+    with notes_lock(base):
+        d, i = os.path.join(base, slug(job)), 2
+        while os.path.exists(d):
+            d = os.path.join(base, f"{slug(job)}-{i}")
+            i += 1
+        os.makedirs(d)
+        p = os.path.join(d, "NOTE.md")
+        write_atomic(p, new_note_text(job, folder, task, status="working"))
+        claim(Note(p))
+        write_index(project)
+    print(p)
+
+
+def claim(n):
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    tab = current_tab()
+    kw = {"session": sid} if sid else {}
+    if tab:
+        kw["iterm"] = tab
+    if n["status"] in ("pending", ""):
+        kw["status"] = "working"
+    n.set(**kw)
+    n.save()
+
+
+def cmd_claim(args):
+    if not args:
+        die("usage: claim <note>", 2)
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        if n["status"] == "done":
+            die("this note is already done: nothing to do", 1)
+        claim(n)
+        write_index(n.project())
+    print(f"CLAIMED {n.title()} ({n['status']})")
+    if n["status"] == "waiting":
+        oc = n.open_children()
+        if oc:
+            print(f"Waiting on subtasks: {', '.join((c.label() + ' ' + c.name) for c in oc)}")
+
+
+def cmd_add(args):
+    if len(args) < 2:
+        die("usage: add <note> <subtask name> [--task TEXT]", 2)
+    task = opt(args, "--task")
+    with notes_lock(args[0]):
+        n, name = Note(args[0]), args[1]
+        if n["status"] == "done":
+            die("that note is done; add the subtask to its parent instead", 1)
+        nums = [int(os.path.basename(c.dir).split("-", 1)[0]) for c in n.children()]
+        num = (max(nums) + 1) if nums else 1
+        d = os.path.join(n.dir, f"{num}-{slug(name)}")
+        os.makedirs(d)
+        p = os.path.join(d, "NOTE.md")
+        write_atomic(p, new_note_text(name, n.where(), task))
+        n.set()
+        n.save()
+    print(p)
+
+
+def cmd_split(args):
+    if not args:
+        die("usage: split <note>", 2)
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        nxt = next((c for c in n.children() if c["status"] != "done"), None)
+        if not nxt:
+            die("no open subtasks: add one first with: flow.py add <note> <name>", 1)
+        if any(c["status"] in ("working", "waiting") for c in n.children()):
+            die("a subtask is already running; only one runs at a time", 1)
+        n.set(status="waiting")
+        n.save()
+        write_index(n.project())
+        open_session(nxt, "start", n["session"])
+    print(f"WAITING: {n.title()} now waits for its subtasks. "
+          "Stop here and wait; you will be woken when they are done.")
+
+
+def cmd_finish(args):
+    if not args:
+        die("usage: finish <note>", 2)
+    no_retire = "--no-retire" in args
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        if n["status"] == "done":
+            die("already done", 1)
+        oc = n.open_children()
+        if oc:
+            die("refused: these subtasks are not done yet: "
+                + ", ".join(f"{c.label()} {c.name} ({c['status']})" for c in oc), 1)
+        if not n.section("Result"):
+            die("refused: write the Result section of the note first", 1)
+        n.set(status="done")
+        n.save()
+        me = n["session"]
+        p = n.parent()
+        if p is None:
+            write_index(n.project())
+            print(f"JOB COMPLETE: {n.name}. The whole job is in {n.path}")
+        else:
+            lab = n.label()
+            p.append("Children's results", f"### {lab} {n.name}\n{n.section('Result')}")
+            p.set()
+            p.save()
+            nxt = next((c for c in p.children() if c["status"] != "done"), None)
+            write_index(n.project())
+            if nxt:
+                gist = n.section("Gist out")
+                if gist:
+                    nxt.append("Gist in", f"From {lab} {n.name}:\n{gist}")
+                    nxt.save()
+                open_session(nxt, "start", p["session"])
+            else:
+                wake(p)
+    if not no_retire and me and me == os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        retire(me, n["iterm"])
+
+
+RELAY_MARK = "<!-- relayed from"
+
+
+def fresh_handoff(n):
+    """True when the Handoff has text after the last relay mark (or was never relayed)."""
+    m = re.search(r"^## Handoff\n(.*?)(?=^## |\Z)", n.body, re.S | re.M)
+    text = m.group(1) if m else ""
+    i = text.rfind(RELAY_MARK)
+    if i < 0:
+        return True
+    return bool(re.sub(r"<!--.*?-->", "", text[i:], flags=re.S).strip())
+
+
+def cmd_relay(args):
+    if not args:
+        die("usage: relay <note>", 2)
+    no_retire = "--no-retire" in args
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        if n["status"] == "done":
+            die("this note is done: nothing to relay", 1)
+        if n.open_children():
+            die("refused: this session has open subtasks (live branches); it stays", 1)
+        if not n.section("Handoff"):
+            die("refused: write the Handoff section of the note first", 1)
+        if not fresh_handoff(n):
+            die("refused: the Handoff is still the previous session's; add this session's own "
+                "Handoff (where the work stands now, the next step) below it, then relay again", 1)
+        old, old_tab = n["session"], n["iterm"]
+        kw = {"status": "working"}
+        if old:
+            prev = [x for x in n["handovers"].split(",") if x.strip()]
+            if old not in prev:
+                kw["handovers"] = ",".join(prev + [old])
+        n.set(**kw)
+        n.append("Handoff", f"{RELAY_MARK} {old or '?'} at {now()} -->")
+        n.save()
+        if old:
+            log(f"relay {n.title()}: handed over from {old}")
+        p = n.parent()
+        open_session(n, "relay", p["session"] if p else old)
+        write_index(n.project())
+    if not no_retire and old and old == os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        retire(old, old_tab, auto_exit=True)
+
+
+def cmd_retire(args):
+    me = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    sid = args[0] if args else me
+    retire(sid, current_tab() if sid == me else "", auto_exit=True)
+
+
+def desktop_dirs():
+    """Where the desktop app keeps its Claude Code chats, on this platform."""
+    if IS_MAC:
+        base = os.path.join(HOME, "Library", "Application Support", "Claude")
+    elif IS_WIN:
+        base = os.path.join(os.environ.get("APPDATA", ""), "Claude")
+    else:
+        base = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "Claude")
+    return [os.path.join(os.environ.get("FLOW_DESKTOP_DIR") or base, "claude-code-sessions")]
+
+
+def desktop_session(sid):
+    """The desktop app's id (local_<uuid>) for CLI session <sid>, or '' when it has none."""
+    import glob
+    best, best_t = "", -1
+    for d in desktop_dirs():
+        for f in glob.glob(os.path.join(glob.escape(d), "*", "*", "local_*.json")):
+            try:
+                with open(f) as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or sid not in (data.get("cliSessionId"),
+                                                         data.get("lastAssistantCliSessionId")):
+                continue
+            t = data.get("lastActivityAt") or 0
+            if isinstance(t, (int, float)) and t > best_t and not data.get("isArchived"):
+                best, best_t = str(data.get("sessionId") or os.path.basename(f)[:-5]), t
+    return best
+
+
+def startable(n, parent=None):
+    """'' when note <n> may be started by hand now, else why not."""
+    if n["status"] != "pending":
+        return f"it is {n['status'] or 'not pending'}"
+    if n["session"]:
+        return "a chat was already opened for it"
+    parent = parent or n.parent()
+    if not parent:
+        return "it is a job's root note"
+    if parent["status"] != "waiting":
+        return "its parent is not waiting on subtasks (split it first)"
+    kids = parent.children()
+    if any(c["status"] in ("working", "waiting") for c in kids):
+        return "another subtask is running; only one runs at a time"
+    nxt = next((c for c in kids if c["status"] != "done"), None)
+    if not nxt or nxt.path != n.path:
+        return "an earlier subtask is not done yet"
+    return ""
+
+
+def cmd_start(args):
+    """The job tree pane's Start chat: start the next pending subtask by hand."""
+    global FORCE_TERMINAL, NO_OFFER
+    if not args or args[0].startswith("--"):
+        die("usage: start <note> [--terminal | --desktop]", 2)
+    desk = "--desktop" in args
+    FORCE_TERMINAL = "--terminal" in args
+    NO_OFFER = True
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        why = startable(n)
+        if why:
+            die(f"can't start {n.title()}: {why}", 1)
+        folder = n.where()
+        if not desk and mode(folder) == "terminal":
+            parent = n.parent()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                ok = open_session(n, "start", parent["session"] if parent else "")
+            if ok:
+                print(out.getvalue(), end="")
+                return
+        prompt = start_prompt(n, "start")
+    print("STEP " + json.dumps({"title": n.title(), "folder": folder, "prompt": prompt}))
+    one = prompt.replace("\n", " ")
+    print(f"MANUAL STEP for the user: start a new Claude chat in {folder} and send: {one}\n"
+          f"(In a terminal: cd {sq(folder)} && claude {sq(one)})")
+    sys.exit(3)
+
+
+def cmd_goto(args):
+    """Focus a chat's tab, or resume it in a new tab (terminal); else print how to resume it."""
+    if not args:
+        die("usage: goto <note | session-id>", 2)
+    desk = "--desktop" in args
+    args = [x for x in args if x != "--desktop"]
+    if not args:
+        die("usage: goto <note | session-id> [--desktop]", 2)
+    a = args[0]
+    if re.fullmatch(r"[0-9a-fA-F-]{36}", a):
+        sid, ref, folder = a, "", os.getcwd()
+        n = find_note_for_session(os.getcwd(), sid)
+        if n:
+            ref, folder = n["iterm"], n.where()
+    else:
+        n = Note(a)
+        sid, ref, folder = n["session"], n["iterm"], n.where()
+    if not sid:
+        die("that note has no session yet: start it with split or finish", 1)
+    term = not desk and os.environ.get("FLOW_MANUAL") != "1" and not protected(folder) \
+        and opener() != "print" and not IS_WIN
+    if term and ref and pid_of(sid) and focus_tab(ref):
+        print(f"FOCUSED {sid}")
+        return
+    if term and opener() != "launcher" and not pid_of(sid):
+        tab = open_tab(folder, f"claude --resume {sid}")
+        if tab:
+            if n and not DRY:
+                with notes_lock(n.path):
+                    m = Note(n.path)
+                    m.set(iterm=tab)
+                    m.save()
+            print(f"RESUMED {sid} in a new {opener()} tab")
+            return
+    local = desktop_session(sid)
+    if local:
+        print(f"OPEN claude://code/continue?session={local}")
+        return
+    print(f"MANUAL STEP for the user: open that chat: cd {sq(folder)} && claude --resume {sid}")
+    sys.exit(3)
+
+
+def pending_file(sid):
+    return os.path.join(PENDING, f"{sid}.json")
+
+
+def mark_step(sid, step_id, **change):
+    """Update one step in a chat's pending file (the band reads it)."""
+    p = pending_file(sid)
+    with file_lock(p + ".lock"):
+        try:
+            with open(p) as f:
+                data = json.load(f)
+        except Exception:
+            return
+        for s in data.get("steps", []):
+            if isinstance(s, dict) and s.get("id") == step_id:
+                s.update(change)
+        write_atomic(p, json.dumps(data, indent=1))
+
+
+def cmd_open_step(args):
+    """The band's Start / Wake button in a terminal: one opener, the same as split and finish."""
+    global FORCE_TERMINAL, NO_OFFER
+    if not args:
+        die("usage: open-step <step-id> [--session <id>]", 2)
+    step_id = args[0]
+    sid = opt(args, "--session") or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        die("no session id: pass --session <id>", 2)
+    try:
+        with open(pending_file(sid)) as f:
+            steps = json.load(f).get("steps", [])
+    except (OSError, ValueError):
+        die(f"no saved steps for session {sid}", 1)
+    step = next((s for s in steps if isinstance(s, dict) and s.get("id") == step_id), None)
+    if not step:
+        die(f"no step {step_id!r} for session {sid}", 1)
+    kind, note_path = step.get("kind"), step.get("note", "")
+    if kind not in ("start", "wake") or not note_path or not os.path.isfile(note_path):
+        die(f"step {step_id} can't be opened (kind {kind!r}, note {note_path or 'none'})", 1)
+    FORCE_TERMINAL = NO_OFFER = True
+    one = (step.get("prompt") or "").replace("\n", " ")
+    folder = step.get("folder") or os.getcwd()
+    with notes_lock(note_path):
+        n = Note(note_path)
+        folder = n.where()
+        if kind == "start" and n["status"] != "pending":
+            if not DRY:
+                mark_step(sid, step_id, done=True, status=f"already started ({n['status']})")
+            print(f"ALREADY {n.title()} is {n['status']}; nothing to open")
+            return
+        if kind == "wake" and n["status"] != "waiting":
+            if not DRY:
+                mark_step(sid, step_id, done=True, status=f"already {n['status']}")
+            print(f"ALREADY {n.title()} is {n['status']}; nothing to wake")
+            return
+        if mode(folder) != "terminal":
+            cmd = (f"cd {sq(folder)} && claude --resume {n['session']} {sq(one)}"
+                   if kind == "wake" and n["session"] else f"cd {sq(folder)} && claude {sq(one)}")
+            print(f"MANUAL STEP for the user: run this in a terminal:\n  {cmd}")
+            sys.exit(3)
+        if kind == "start":
+            ok = open_session(n, "start", step.get("session") or "")
+        else:
+            wake_out = io.StringIO()
+            with contextlib.redirect_stdout(wake_out):
+                wake(n)
+            out = wake_out.getvalue()
+            ok = "WOKE" in out
+            print(out, end="")
+    if not ok:
+        sys.exit(3)
+    if not DRY:
+        mark_step(sid, step_id, done=True, status="opened" if kind == "start" else "woken")
+
+
+def cmd_status(args):
+    p = os.path.abspath(args[0] if args else os.getcwd())
+    if os.path.isfile(p) or os.path.isfile(os.path.join(p, "NOTE.md")):
+        tree(Note(p).root())
+        return
+    base = os.path.join(p, NOTES_DIR)
+    if not os.path.isdir(base):
+        print("no session-flow jobs here")
+        return
+    for d in sorted(os.listdir(base)):
+        q = os.path.join(base, d, "NOTE.md")
+        if os.path.isfile(q):
+            tree(Note(q))
+
+
+def cmd_config(args):
+    data, err = read_config_file()
+    if err:
+        print(f"flow: {err}; using defaults", file=sys.stderr)
+    if not args:
+        c = cfg()
+        for k in DEFAULTS:
+            mark = "" if k in data else "  (default)"
+            print(f"{k} = {json.dumps(c[k])}{mark}")
+            print(f"    {CONFIG_HELP[k]}")
+        for k in data:
+            if k not in DEFAULTS:
+                print(f"{k} = {json.dumps(data[k])}  (unknown key)")
+        print(f"\nfile: {SETTINGS}")
+        print(f"opener now: {opener()}   mode now: {mode(os.getcwd())}")
+        return
+    key = args[0]
+    top, _, sub = key.partition(".")
+    if top not in DEFAULTS:
+        die(f"unknown setting {top!r}; known: {', '.join(DEFAULTS)}", 2)
+    if len(args) == 1:
+        v = cfg()[top]
+        print(json.dumps(v[sub] if sub and isinstance(v, dict) else v))
+        return
+    if err:
+        die(f"fix or remove {SETTINGS} first", 1)
+    if args[1] == "--unset":
+        if sub:
+            data.setdefault(top, {}).pop(sub, None)
+        else:
+            data.pop(top, None)
+    else:
+        raw = args[1]
+        try:
+            val = json.loads(raw)
+        except ValueError:
+            val = raw
+        if sub:
+            cur = dict(cfg()[top]) if isinstance(cfg()[top], dict) else {}
+            cur[sub] = val
+            val = cur
+        if isinstance(DEFAULTS[top], str) and not isinstance(val, str):
+            val = raw
+        if not valid(top, val):
+            die(f"bad value for {top}: {json.dumps(val)} ({CONFIG_HELP[top]})", 2)
+        data[top] = val
+    os.makedirs(STATE, exist_ok=True)
+    with file_lock(SETTINGS + ".lock"):
+        write_atomic(SETTINGS, json.dumps(data, indent=2) + "\n")
+    global _CFG
+    _CFG = None
+    print(f"{top} = {json.dumps(cfg()[top])}")
+
+
+# The plugin's install questions (userConfig) -> config.json keys.
+USERCONFIG = {
+    "separation": "separation.enabled",
+    "protected_folders": "separation.protected",
+    "opener": "opener",
+    "auto_retire": "auto_retire",
+    "trash_days": "trash_days",
+    "token_limit": "token_limit",
+}
+APPLIED = os.path.join(STATE, "userconfig-applied.json")
+
+
+def userconfig_values(raw):
+    """Plugin option values -> {config key: value}, skipping fields that are absent or bad."""
+    out = {}
+    for field, key in USERCONFIG.items():
+        if field not in raw:
+            continue
+        v = raw[field]
+        if field == "protected_folders":
+            items = v if isinstance(v, list) else re.split(r"[,;\n]", str(v or ""))
+            v = [x.strip() for x in items if isinstance(x, str) and x.strip()]
+        elif field in ("trash_days", "token_limit") and isinstance(v, float) and v.is_integer():
+            v = int(v)
+        out[key] = v
+    return out
+
+
+def default_of(key):
+    top, _, sub = key.partition(".")
+    d = DEFAULTS[top]
+    return d.get(sub) if sub else d
+
+
+def cmd_apply_userconfig(args):
+    """Write the plugin's install answers into config.json, without undoing hand edits:
+    the first time only answers that differ from the defaults are written; after that only
+    answers that changed since the last time. Prints each key it set."""
+    if not args:
+        die("usage: apply-userconfig '<json of the plugin options>'", 2)
+    try:
+        raw = json.loads(args[0])
+        if not isinstance(raw, dict):
+            raise ValueError
+    except ValueError:
+        die("apply-userconfig: give a JSON object", 2)
+    want = userconfig_values(raw)
+    os.makedirs(STATE, exist_ok=True)
+    with file_lock(SETTINGS + ".lock"):
+        try:
+            with open(APPLIED) as f:
+                last = json.load(f)
+            if not isinstance(last, dict):
+                last = None
+        except (OSError, ValueError):
+            last = None
+        data, err = read_config_file()
+        if err:
+            die(f"fix or remove {SETTINGS} first", 1)
+        changed = []
+        for key, v in want.items():
+            if (v == default_of(key)) if last is None else (key in last and last[key] == v):
+                continue
+            top, _, sub = key.partition(".")
+            if sub:
+                cur = data.get(top) if isinstance(data.get(top), dict) else dict(DEFAULTS[top])
+                val = dict(cur, **{sub: v})
+            else:
+                val = v
+            if not valid(top, val):
+                print(f"flow: skipped {key}: bad value {json.dumps(v)}", file=sys.stderr)
+                continue
+            data[top] = val
+            changed.append(key)
+        if changed:
+            write_atomic(SETTINGS, json.dumps(data, indent=2) + "\n")
+        write_atomic(APPLIED, json.dumps(want, indent=1) + "\n")
+    global _CFG
+    _CFG = None
+    for key in changed:
+        print(f"SET {key} = {json.dumps(want[key])}")
+
+
+def stop_hooks():
+    """Every Stop hook command that runs flow.py hook-stop, from settings and installed plugins."""
+    found = []
+    for name in ("settings.json", "settings.local.json"):
+        try:
+            with open(os.path.join(CONFIG, name)) as f:
+                s = json.load(f)
+        except Exception:
+            continue
+        for group in (s.get("hooks") or {}).get("Stop") or []:
+            for h in group.get("hooks") or []:
+                if "hook-stop" in str(h.get("command", "")):
+                    found.append(f"{name}: {h.get('command')}")
+    try:
+        with open(os.path.join(CONFIG, "plugins", "installed_plugins.json")) as f:
+            plugins = json.load(f).get("plugins") or {}
+        for key, entries in plugins.items():
+            if key.split("@")[0] != "session-flow":
+                continue
+            for e in entries if isinstance(entries, list) else [entries]:
+                path = (e or {}).get("installPath", "")
+                hj = os.path.join(path, "hooks", "hooks.json")
+                if os.path.isfile(hj) and "hook-stop" in open(hj).read():
+                    found.append(f"plugin {key}")
+    except Exception:
+        pass
+    return found
+
+
+def cmd_doctor(args):
+    problems = 0
+    warns = 0
+
+    def ok(msg, fix=""):
+        print(f"ok    {msg}")
+
+    def warn(msg, fix=""):
+        nonlocal warns
+        warns += 1
+        print(f"warn  {msg}" + (f"\n      fix: {fix}" if fix else ""))
+
+    def fail(msg, fix=""):
+        nonlocal problems
+        problems += 1
+        print(f"FAIL  {msg}" + (f"\n      fix: {fix}" if fix else ""))
+
+    v = sys.version_info
+    (ok if v >= (3, 8) else fail)(f"python {v.major}.{v.minor}", "install Python 3.8 or newer")
+    data, err = read_config_file()
+    if err:
+        fail(err, f"fix the JSON in {SETTINGS} or delete it to use the defaults")
+    else:
+        bad = [k for k, val in data.items() if k in DEFAULTS and not valid(k, val)]
+        unknown = [k for k in data if k not in DEFAULTS]
+        if bad:
+            fail(f"bad values (defaults used instead): {', '.join(bad)}",
+                 f"python3 {sq(SELF)} config <key> --unset   (see `config` for each key)")
+        if unknown:
+            warn(f"unknown settings ignored: {', '.join(unknown)}")
+        if not bad:
+            ok(f"settings: {SETTINGS if data else 'defaults (no config.json yet)'}")
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        probe = os.path.join(STATE, f".probe-{os.getpid()}")
+        open(probe, "w").close()
+        os.remove(probe)
+        ok(f"state folder writable: {STATE}")
+    except OSError as e:
+        fail(f"state folder not writable: {e}", f"check permissions on {STATE}")
+    hooks = stop_hooks()
+    if not hooks:
+        warn("no Stop hook runs flow.py hook-stop, so long chats won't hand off by themselves",
+             "install the session-flow plugin, or add to the \"hooks\" in "
+             f"{os.path.join(CONFIG, 'settings.json')}:\n"
+             f'      "Stop": [{{"hooks": [{{"type": "command", "command": "python3 \\"{SELF}\\" hook-stop", "timeout": 10}}]}}]')
+    elif len(hooks) > 1:
+        warn("the Stop hook is installed more than once: " + "; ".join(hooks),
+             "keep one (the plugin's, or one settings.json entry)")
+    else:
+        ok(f"Stop hook: {hooks[0]}")
+    o = opener()
+    if o == "iterm":
+        if not IS_MAC:
+            fail("opener iterm needs macOS", f"python3 {sq(SELF)} config opener auto")
+        elif not iterm_installed():
+            warn("opener iterm, but iTerm2 is not in /Applications", f"python3 {sq(SELF)} config opener auto")
+        else:
+            ok("opener: iTerm2" + (f" (profile {cfg()['iterm_profile']})" if cfg()["iterm_profile"] else ""))
+    elif o == "terminal":
+        (ok if IS_MAC and shutil.which("osascript") else fail)(
+            "opener: Terminal.app", f"python3 {sq(SELF)} config opener auto")
+    elif o == "tmux":
+        (ok if shutil.which("tmux") else fail)("opener: tmux", "install tmux, or: "
+                                               f"python3 {sq(SELF)} config opener print")
+    elif o == "launcher":
+        ok(f"opener: launcher script {launcher()}")
+    else:
+        ok("opener: print (new sessions are shown as a command to run)")
+    if cfg().get("launcher") and not launcher():
+        warn(f"launcher {cfg()['launcher']} is not an executable file (ignored)")
+    sep = cfg()["separation"]
+    if sep.get("enabled"):
+        missing = [p for p in sep.get("protected", []) if not os.path.isdir(os.path.expanduser(p))]
+        if missing:
+            warn(f"protected folders not found: {', '.join(missing)}")
+        ok(f"separation on: {len(sep.get('protected', []))} protected folder(s) get manual steps only")
+    else:
+        ok("separation off")
+    for name, val in (("roots", cfg()["roots"]), ("project_folders", cfg()["project_folders"])):
+        import glob
+        gone = [r for r in val if not glob.glob(os.path.expanduser(r))]
+        if gone:
+            warn(f"{name} entries match nothing: {', '.join(gone)}")
+    cwd = os.getcwd()
+    top = git_root(cwd)
+    if top:
+        home = notes_home(cwd)
+        r = subprocess.run(["git", "-C", home, "check-ignore", "-q", "--no-index", NOTES_DIR + "/"],
+                           capture_output=True)
+        if r.returncode == 0:
+            ok(f"notes are gitignored in {top}")
+        elif os.path.isdir(os.path.join(home, NOTES_DIR)):
+            warn(f"{NOTES_DIR}/ in {home} is not gitignored", f"add '{NOTES_DIR}/' to {top}/.gitignore")
+        else:
+            ok(f"no notes yet in {top} (flow new gitignores them)")
+    if IS_MAC:
+        app = any(os.path.isdir(p) for p in ("/Applications/Claude.app",
+                                             os.path.join(HOME, "Applications", "Claude.app")))
+        print(f"info  Claude desktop app {'found' if app else 'not found'}"
+              + (": there, flow.py shows manual steps and the band turns them into buttons" if app else ""))
+    print(f"info  this chat: entrypoint {os.environ.get('CLAUDE_CODE_ENTRYPOINT') or 'none'}, "
+          f"mode {mode(cwd)}, tab {current_tab() or 'unknown'}")
+    if IS_WIN:
+        warn("native Windows is untested: new sessions are printed as manual steps")
+    print(f"\n{problems} problem(s), {warns} warning(s)")
+    sys.exit(1 if problems else 0)
+
+
+# ---------- tree --json ----------
+
+def read_meta(path):
+    """Front matter of a note as a dict, or None when it can't be read (never dies)."""
+    try:
+        with open(path) as f:
+            text = f.read(4000)
+    except (OSError, UnicodeDecodeError):
+        return None
+    m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    if not m:
+        return None
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip()
+    return meta
+
+
+def trashed_ids():
+    out = set()
+    try:
+        for day in os.scandir(TRASH):
+            if not day.is_dir():
+                continue
+            for proj in os.scandir(day.path):
+                if proj.is_dir():
+                    for f in os.scandir(proj.path):
+                        if f.name.endswith(".jsonl"):
+                            out.add(f.name[:-6])
+    except OSError:
+        pass
+    return out
+
+
+def tree_node(d, label, trash):
+    meta = read_meta(os.path.join(d, "NOTE.md"))
+    if meta is None:
+        return None
+    kids = []
+    try:
+        entries = sorted((int(e.name.split("-", 1)[0]), e.name) for e in os.scandir(d)
+                         if e.is_dir() and re.match(r"^\d+-", e.name))
+    except OSError:
+        entries = []
+    for num, name in entries:
+        k = tree_node(os.path.join(d, name), f"{label}.{num}" if label else str(num), trash)
+        if k:
+            kids.append(k)
+    status, sid = meta.get("status", ""), meta.get("session", "")
+    if status == "done":
+        verdict = "finished"
+    elif sid and sid in trash:
+        verdict = "deleted"
+    elif status == "working" and sid and os.path.exists(os.path.join(MARKERS, sid)):
+        verdict = "token-limit"
+    elif status == "working":
+        verdict = "running"
+    elif status == "waiting":
+        verdict = "waiting"
+    else:
+        verdict = "pending"
+    sessions = [{"id": h, "iterm": "", "verdict": "handover"}
+                for h in (x.strip() for x in meta.get("handovers", "").split(",")) if h and h != sid]
+    if sid:
+        sessions.append({"id": sid, "iterm": meta.get("iterm", ""), "verdict": verdict})
+    # The pane's Start chat: the next subtask of a waiting note, when none is running.
+    if any(k["status"] in ("working", "waiting") for k in kids):
+        nxt = None
+    else:
+        nxt = next((k for k in kids if k["status"] != "done"), None)
+    if status == "waiting" and nxt and nxt["status"] == "pending" and not nxt["sessions"]:
+        nxt["startable"] = True
+    return {
+        "label": label, "name": meta.get("job", "") or os.path.basename(d),
+        "note": os.path.join(d, "NOTE.md"), "folder": meta.get("folder", ""),
+        "status": status, "verdict": verdict,
+        "waitingOn": sum(1 for k in kids if k["status"] != "done"),
+        "sessions": sessions,
+        "done": (status == "done") + sum(k["done"] for k in kids),
+        "total": 1 + sum(k["total"] for k in kids),
+        "children": kids,
+        "startable": False,
+    }
+
+
+def cwd_project(cwd):
+    """(project folder, label) for the one project a chat's folder belongs to.
+    Under a config "project_folders" entry P: P/<name>/... -> P/<name>, labelled
+    '<basename P>/<name>'; P itself -> P, labelled '<basename P>'. Anywhere else: the
+    note_root folder (by default the git root, else the folder), labelled by its name."""
+    cwd = expand(cwd)
+    best = None
+    for pf in cfg()["project_folders"]:
+        base = expand(pf)
+        if under(cwd, base) and (best is None or len(base) > len(best)):
+            best = base
+    if best:
+        kind = os.path.basename(best.rstrip(os.sep)) or best
+        rel = os.path.relpath(cwd, best)
+        parts = [x for x in rel.split(os.sep) if x not in ("", ".")]
+        if not parts:
+            return best, kind
+        return os.path.join(best, parts[0]), f"{kind}/{parts[0]}"
+    root = notes_home(cwd)
+    return root, os.path.basename(root.rstrip(os.sep)) or root
+
+
+def build_tree(roots, labels=None):
+    import glob
+    trash = trashed_ids()
+    projects, seen = [], set()
+    for r in roots:
+        for base in sorted(glob.glob(os.path.expanduser(r))):
+            base = os.path.abspath(base)
+            if base in seen or not os.path.isdir(base):
+                continue
+            seen.add(base)
+            jobs = []
+            try:
+                names = sorted(e.name for e in os.scandir(base) if e.is_dir())
+            except OSError:
+                continue
+            for name in names:
+                try:
+                    node = tree_node(os.path.join(base, name), "", trash)
+                except Exception:
+                    node = None
+                if node:
+                    jobs.append(node)
+            proj = os.path.dirname(base)
+            name = (labels or {}).get(proj) or os.path.basename(proj)
+            projects.append({"name": name, "path": proj, "jobs": jobs})
+    return {"generatedAt": dt.datetime.now().isoformat(timespec="seconds"), "projects": projects}
+
+
+def cmd_tree(args):
+    import glob
+    args, cwd = list(args), None
+    if "--cwd" in args:
+        i = args.index("--cwd")
+        cwd = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+    roots = [a for a in args if not a.startswith("--")]
+    if cwd is not None and not cwd:
+        print("--cwd needs a folder", file=sys.stderr)
+        sys.exit(64)
+    if cwd is None and not roots and not cfg()["roots"]:
+        cwd = os.getcwd()
+    if cwd is not None:
+        proj, label = cwd_project(cwd)
+        # glob.escape: a folder name with [ or * must not act as a pattern.
+        data = build_tree([glob.escape(os.path.join(proj, NOTES_DIR))], {proj: label})
+    else:
+        data = build_tree(roots or cfg()["roots"])
+    print(json.dumps(data, indent=1 if "--pretty" in args else None))
+
+
+COMMANDS = {
+    "new": cmd_new, "claim": cmd_claim, "add": cmd_add, "split": cmd_split,
+    "finish": cmd_finish, "relay": cmd_relay, "retire": cmd_retire, "goto": cmd_goto,
+    "open-step": cmd_open_step, "start": cmd_start,
+    "status": cmd_status, "tree": cmd_tree, "config": cmd_config,
+    "apply-userconfig": cmd_apply_userconfig, "doctor": cmd_doctor,
+    "index": lambda a: write_index(os.path.abspath(a[0] if a else os.getcwd())),
+    "hook-stop": lambda a: safe_hook(),
+    "tokens": lambda a: print(context_tokens(a[0])) if a else die("usage: tokens <transcript>", 2),
+    "reap": lambda a: reap(),
+    "_exit-tab": lambda a: exit_tab(a[0], a[1]),
+    "_reap-wait": lambda a: reap_wait(a[0]),
+}
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        print(__doc__)
+        sys.exit(64)
+    COMMANDS[sys.argv[1]](sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

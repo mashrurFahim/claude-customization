@@ -1,0 +1,16 @@
+{
+  "modules": ["./register.tsx"],
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/session-flow/scripts/flow.py\" hook-stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

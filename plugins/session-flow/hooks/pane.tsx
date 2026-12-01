@@ -1,0 +1,493 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register } from 'claude-code'
+
+import type { FlowNode, FlowSession, FlowTree, FlowVerdict } from '../types'
+import { copy, flow, flowContext, lastLines, openUrl, sq } from './shared'
+import type { FlowCtx } from './shared'
+
+// The job tree pane: every session-flow job of the project this chat is in, its subtasks
+// nested, each with a verdict. flow.py works everything out (`flow.py tree --json --cwd
+// <chat folder>`); the pane only draws it and acts on the selected row:
+// - Go to chat: in a terminal `flow.py goto` brings the chat's tab to the front or resumes
+//   it in a new tab; in the desktop app `flow.py goto --desktop` finds the app's own id for
+//   the chat and the pane opens claude://code/continue?session=local_<id>. When neither
+//   works, the resume command is copied.
+// - Start chat: only on the next subtask of a waiting note, when no other subtask runs
+//   (flow.py checks again). Terminal: `flow.py start --terminal` opens a tab. Desktop:
+//   claude://code/new?folder=&q= with the first message filled in.
+// - Open note: the NOTE.md in its default app.
+// The install question "Job tree pane" (option tree_pane): auto opens the pane by itself when
+// this chat is part of a job, manual only with /flow-tree, off never.
+
+const PANE = 'session-flow-tree'
+const TITLE = 'Session flow'
+const EVERY_MS = 5000
+const NO_JOBS = 'No session-flow jobs in this project yet.'
+
+const ACCENT = '#d97757'
+const INFO = '#2563eb'
+const GOOD = '#16a34a'
+const BAD = '#dc2626'
+
+const treeAtom = atom({ plugin: 'session-flow', key: 'tree' } as const, null as FlowTree | null)
+const selAtom = atom({ plugin: 'session-flow', key: 'sel' } as const, '')
+const saidAtom = atom({ plugin: 'session-flow', key: 'said' } as const, '')
+const doneOpenAtom = atom({ plugin: 'session-flow', key: 'doneOpen' } as const, false)
+
+const VERDICTS = new Set<FlowVerdict>(['running', 'waiting', 'token-limit', 'handover', 'finished', 'deleted', 'pending'])
+
+let ctx: FlowCtx = { sid: '', claudeDir: '', flowPy: '', python: '' }
+let mode = 'auto'
+let surface = 'terminal'
+let busy = false
+let timer: unknown
+let autoOpened = false
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '')
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+const arr = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : [])
+const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+const verdictOf = (v: unknown): FlowVerdict => (typeof v === 'string' && VERDICTS.has(v as FlowVerdict) ? (v as FlowVerdict) : 'pending')
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+const clip = (s: string, n = 70) => {
+  const flat = s.replace(/\s+/g, ' ').trim()
+  return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat
+}
+
+/** Words wrapped to `width` columns. */
+function wrapLines(text: string, width: number): string[] {
+  const lines: string[] = []
+  let cur = ''
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (!cur) cur = word
+    else if (cur.length + 1 + word.length <= width) cur += ` ${word}`
+    else {
+      lines.push(cur)
+      cur = word
+    }
+  }
+  if (cur || !lines.length) lines.push(cur)
+  return lines
+}
+
+function nodeOf(raw: unknown): FlowNode {
+  const o = obj(raw)
+  return {
+    label: str(o.label),
+    name: str(o.name) || 'Untitled',
+    note: str(o.note),
+    folder: str(o.folder),
+    status: str(o.status),
+    verdict: verdictOf(o.verdict),
+    waitingOn: num(o.waitingOn),
+    sessions: arr(o.sessions).map(x => {
+      const s = obj(x)
+      return { id: str(s.id), iterm: str(s.iterm), verdict: verdictOf(s.verdict) }
+    }),
+    done: num(o.done),
+    total: num(o.total),
+    startable: o.startable === true,
+    children: arr(o.children).map(nodeOf),
+  }
+}
+
+/** The tree from flow.py's stdout, or null when it is not one. */
+export function treeOf(stdout: string): FlowTree | null {
+  try {
+    const json = obj(JSON.parse(stdout) as unknown)
+    if (!Array.isArray(json.projects)) return null
+    return {
+      generatedAt: str(json.generatedAt),
+      projects: json.projects.map(p => {
+        const o = obj(p)
+        return { name: str(o.name) || 'Project', path: str(o.path), jobs: arr(o.jobs).map(nodeOf) }
+      }),
+    }
+  } catch {
+    return null
+  }
+}
+
+function allNodes(tree: FlowTree | null): FlowNode[] {
+  const out: FlowNode[] = []
+  const walk = (n: FlowNode) => {
+    out.push(n)
+    n.children.forEach(walk)
+  }
+  for (const p of tree?.projects ?? []) p.jobs.forEach(walk)
+  return out
+}
+
+function selected(tree: FlowTree | null, sel: string): { node: FlowNode; session: FlowSession | undefined; own: boolean } | null {
+  if (!sel) return null
+  const cut = sel.lastIndexOf('|')
+  const note = sel.slice(0, cut)
+  const id = sel.slice(cut + 1)
+  const node = allNodes(tree).find(n => n.note === note)
+  if (!node) return null
+  const cur = node.sessions[node.sessions.length - 1]
+  const session = id === '@' ? cur : node.sessions.find(s => s.id === id)
+  return { node, session, own: !!session && session.id === cur?.id }
+}
+
+/** A chat that is still there to go to; finished, deleted and handed-over ones are retired. */
+const isLive = (v: FlowVerdict) => v === 'running' || v === 'waiting' || v === 'token-limit'
+
+async function paneShown($: EngineInterface) {
+  try {
+    const p = (await $.ui.panes()).find(x => x.id === PANE)
+    return !!p && p.isShown && p.isPlaced
+  } catch {
+    return false
+  }
+}
+
+/** Runs flow.py tree --json; keeps the last good tree when a read fails. Never throws. */
+async function readTree($: EngineInterface, force = false) {
+  if (busy || mode === 'off') return
+  if (!force && !(await paneShown($))) return
+  busy = true
+  try {
+    const cwd = await $.session.cwd().catch(() => '')
+    const r = await flow($, ctx, ['tree', '--json', ...(cwd ? ['--cwd', cwd] : [])], 15_000)
+    if (r.exitCode !== 0) return
+    const tree = treeOf(r.stdout)
+    if (!tree) return
+    const cur = await read($, treeAtom)
+    if (!cur || JSON.stringify(cur.projects) !== JSON.stringify(tree.projects)) await update($, treeAtom, () => tree)
+    // auto: open by itself once, when this chat works on a note.
+    if (mode === 'auto' && !autoOpened && allNodes(tree).some(n => n.sessions.some(s => s.id === ctx.sid && isLive(s.verdict)))) {
+      autoOpened = true
+      await $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
+    }
+  } finally {
+    busy = false
+  }
+}
+
+const say = ($: EngineInterface, text: string) => update($, saidAtom, () => text)
+
+/** Go to chat for the selected row. */
+async function goTo($: EngineInterface) {
+  const pick = selected(await read($, treeAtom), await read($, selAtom))
+  const s = pick?.session
+  if (!pick || !s?.id) return
+  await say($, 'Switching…')
+  const desk = surface !== 'terminal'
+  // The note's own chat goes by its note (its tab is recorded there); an older one by id.
+  const r = await flow($, ctx, ['goto', pick.own ? pick.node.note : s.id, ...(desk ? ['--desktop'] : [])])
+  const url = r.stdout.match(/^OPEN (\S+)/m)?.[1]
+  if (r.exitCode === 0 && url) {
+    await say($, (await openUrl($, url)) ? 'Opened that chat in the desktop app.' : `Could not open ${url}`)
+    return
+  }
+  if (r.exitCode === 0) {
+    await say($, /^RESUMED/m.test(r.stdout) ? 'Its tab was closed, so it was resumed in a new tab.' : 'Switched to its tab.')
+    return
+  }
+  const cmd = r.stdout.match(/open that chat: (.+)$/m)?.[1] ?? `claude --resume ${s.id}`
+  const copied = await copy($, cmd, surface)
+  await say(
+    $,
+    r.exitCode === 3
+      ? `${desk ? 'The desktop app does not know that chat.' : 'No tab to switch to.'} ${copied ? 'Copied: ' : 'Run: '}${cmd}`
+      : `Could not switch: ${clip(lastLines(r.stderr) || 'no answer')}`,
+  )
+}
+
+/** Start chat for the selected note: the next subtask, one at a time. */
+async function startChat($: EngineInterface) {
+  const pick = selected(await read($, treeAtom), await read($, selAtom))
+  if (!pick?.node.startable) return
+  await say($, 'Starting…')
+  const desk = surface !== 'terminal'
+  const r = await flow($, ctx, ['start', pick.node.note, desk ? '--desktop' : '--terminal'])
+  if (r.exitCode === 0) {
+    await say($, lastLines(r.stdout, 1) || 'Started.')
+    await readTree($, true)
+    return
+  }
+  const line = r.stdout.match(/^STEP (.+)$/m)?.[1]
+  if (r.exitCode !== 3 || !line) {
+    await say($, `Could not start: ${clip(lastLines(r.stderr) || 'no answer')}`)
+    await readTree($, true)
+    return
+  }
+  const step = obj(JSON.parse(line) as unknown)
+  const folder = str(step.folder)
+  const prompt = str(step.prompt)
+  if (desk) {
+    const url = `claude://code/new?folder=${encodeURIComponent(folder)}&q=${encodeURIComponent(prompt)}`
+    if (await openUrl($, url)) {
+      await say($, 'A new chat is open with its first message filled in. Press Return there.')
+      return
+    }
+    const copied = await copy($, prompt, surface)
+    await say($, `The new chat did not open.${copied ? ' Its first message is copied: start a chat in the folder and paste it.' : ''}`)
+    return
+  }
+  const cmd = `cd ${sq(folder)} && claude ${sq(prompt.replace(/\n/g, ' '))}`
+  const copied = await copy($, cmd, surface)
+  await say($, `No tab could be opened here. ${copied ? 'Copied the command: paste it in a terminal.' : `Run: ${cmd}`}`)
+}
+
+async function openNote($: EngineInterface) {
+  const pick = selected(await read($, treeAtom), await read($, selAtom))
+  if (!pick?.node.note) return
+  await say($, (await openUrl($, pick.node.note)) ? 'Opened the note.' : `Could not open ${pick.node.note}`)
+}
+
+async function openPane($: EngineInterface) {
+  await $.ui.open({ id: PANE, title: TITLE })
+  void readTree($, true)
+}
+
+async function closeBox($: EngineInterface) {
+  await update($, selAtom, () => '')
+}
+
+async function toggleDone($: EngineInterface) {
+  await update($, doneOpenAtom, cur => !cur)
+}
+
+/** Called from the plugin's one session.start hook (register.tsx). */
+export async function startPane($: EngineInterface, options: PluginOptions) {
+  const m = String((options as Record<string, unknown>)?.tree_pane ?? 'auto')
+  mode = ['auto', 'manual', 'off'].includes(m) ? m : 'auto'
+  if (mode === 'off') return
+  ctx = await flowContext($)
+  autoOpened = false
+  await $.command.register({ name: 'flow-tree', description: 'Show the session-flow jobs of this project in a pane' })
+  if (!timer) timer = $.clock.every(EVERY_MS, () => void readTree($).catch(() => undefined))
+  await readTree($, true).catch(() => undefined)
+}
+
+/** The pane's hooks; register.tsx calls this (a plugin has one hooks module). */
+export const registerPane = (on: Parameters<Register>[0]) => {
+  on('command.run', { command: 'flow-tree' }, async $ => {
+    if (mode === 'off') return { text: 'The job tree pane is off (session-flow setting "Job tree pane").' }
+    await openPane($)
+    return { text: 'Opened the Session flow pane.' }
+  })
+
+  on('ui.press', { plugin: 'session-flow', element: 'tree-go' }, async ($, e) => {
+    void goTo($).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  on('ui.press', { plugin: 'session-flow', element: 'tree-start' }, async ($, e) => {
+    void startChat($).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  on('ui.press', { plugin: 'session-flow', element: 'tree-note' }, async ($, e) => {
+    void openNote($).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  on('ui.press', { plugin: 'session-flow', element: 'tree-close' }, async ($, e) => {
+    await closeBox($)
+    return { element: e.element }
+  })
+  on('ui.press', { plugin: 'session-flow', element: 'tree-done' }, async ($, e) => {
+    await toggleDone($)
+    return { element: e.element }
+  })
+  // A tree row: tr:<note>|<session or @> selects it; pressing it again clears it.
+  on('ui.press', { plugin: 'session-flow' }, async ($, e, next) => {
+    if (!e.element.startsWith('tr:')) return next(e)
+    const sel = e.element.slice(3)
+    await update($, selAtom, cur => (cur === sel ? '' : sel))
+    await say($, '')
+    return { element: e.element }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    surface = e.surface
+    const width = Math.max(24, e.props.bodyColumns)
+    const inner = width - 2
+    const tree = await read($, treeAtom)
+    const sel = await read($, selAtom)
+    const said = await read($, saidAtom)
+    const doneOpen = await read($, doneOpenAtom)
+    const me = ctx.sid
+
+    const LOOK: Record<FlowVerdict, { glyph: string; color?: string; struck?: boolean }> = {
+      running: { glyph: '●', color: ACCENT },
+      waiting: { glyph: '◔', color: INFO },
+      'token-limit': { glyph: '⚠', color: BAD },
+      handover: { glyph: '⇢', struck: true },
+      finished: { glyph: '✓', color: GOOD, struck: true },
+      deleted: { glyph: '✕', struck: true },
+      pending: { glyph: '○' },
+    }
+    const verdictText = (v: FlowVerdict, n: FlowNode) =>
+      v === 'running' ? 'Running'
+      : v === 'waiting' ? `Waiting on ${n.waitingOn || 'a subtask'}`
+      : v === 'token-limit' ? 'Token limit'
+      : v === 'handover' ? 'Handed over'
+      : v === 'finished' ? 'Finished'
+      : v === 'deleted' ? 'Deleted'
+      : n.startable ? 'Ready to start'
+      : 'Pending'
+    const mark = (v: FlowVerdict, n: FlowNode, mine: boolean) => (
+      <Text>
+        <Text color={LOOK[v].color ?? (n.startable && v === 'pending' ? INFO : undefined)} dimColor={!LOOK[v].color && !(n.startable && v === 'pending')}>
+          {verdictText(v, n)}
+        </Text>
+        {mine ? <Text color={ACCENT} bold>{' ◂ you'}</Text> : null}
+      </Text>
+    )
+    const bar = (done: number, total: number) => {
+      const cells = Math.min(8, Math.max(1, total))
+      const full = total ? Math.round((done / total) * cells) : 0
+      return `${'▰'.repeat(full)}${'▱'.repeat(cells - full)} ${done}/${total}`
+    }
+    const row = (key: string, left: unknown, right: unknown) => (
+      <Box key={key} flexDirection="row" justifyContent="space-between" width={inner} height={1} gap={1}>
+        <Box flexShrink={1} flexGrow={1} height={1} overflow="hidden">
+          {left as never}
+        </Box>
+        {right ? <Box flexShrink={0}>{right as never}</Box> : null}
+      </Box>
+    )
+    const rows: unknown[] = []
+    const treeRow = (key: string, guide: string, body: unknown, right: unknown) => {
+      const isSel = key === sel
+      return row(
+        `r:${key}`,
+        <Button key={`tr:${key}`} plain onPress={() => undefined}>
+          <Text wrap="truncate-end" bold={isSel}>
+            <Text dimColor>{guide}</Text>
+            {isSel ? <Text color={ACCENT}>{'› '}</Text> : null}
+            {body as never}
+          </Text>
+        </Button>,
+        right,
+      )
+    }
+    const nameText = (n: FlowNode, v: FlowVerdict) => (
+      <Text>
+        <Text color={LOOK[v].color} dimColor={!LOOK[v].color}>{`${LOOK[v].glyph} `}</Text>
+        {n.label ? <Text dimColor>{`${n.label} `}</Text> : null}
+        <Text dimColor={LOOK[v].struck || v === 'pending'} strikethrough={LOOK[v].struck}>{n.name}</Text>
+      </Text>
+    )
+    // A note with more than one chat lists them, oldest first: the handed-over ones struck.
+    const chain = (n: FlowNode, guide: string) => {
+      if (n.sessions.length < 2) return
+      n.sessions.forEach((s, i) => {
+        const look = LOOK[s.verdict]
+        rows.push(
+          treeRow(
+            `${n.note}|${s.id}`,
+            guide,
+            <Text>
+              <Text color={look.color} dimColor={!look.color}>{`${look.glyph} `}</Text>
+              <Text dimColor={look.struck} strikethrough={look.struck}>{`#${i + 1} ${s.id.slice(0, 8)}`}</Text>
+            </Text>,
+            mark(s.verdict, n, s.id === me),
+          ),
+        )
+      })
+    }
+    const isMine = (n: FlowNode) => n.sessions[n.sessions.length - 1]?.id === me
+    const child = (n: FlowNode, cont: string, last: boolean) => {
+      rows.push(treeRow(`${n.note}|@`, `${cont}${last ? '└ ' : '├ '}`, nameText(n, n.verdict), n.sessions.length > 1 ? null : mark(n.verdict, n, isMine(n))))
+      const below = `${cont}${last ? '  ' : '│ '}`
+      chain(n, `${below}${n.children.length ? '│ ' : '  '}`)
+      n.children.forEach((c, i) => child(c, below, i === n.children.length - 1))
+    }
+    const job = (n: FlowNode) => {
+      const look = LOOK[n.verdict]
+      rows.push(
+        treeRow(
+          `${n.note}|@`,
+          '',
+          <Text>
+            <Text color={look.color} dimColor={!look.color}>{'◆ '}</Text>
+            <Text bold dimColor={look.struck} strikethrough={look.struck}>{n.name}</Text>
+          </Text>,
+          <Text color={n.done === n.total ? GOOD : ACCENT}>{bar(n.done, n.total)}</Text>,
+        ),
+      )
+      const g = n.children.length ? '│ ' : '  '
+      if (n.sessions.length > 1) chain(n, g)
+      else
+        rows.push(
+          row(
+            `s:${n.note}`,
+            <Text wrap="truncate-end">
+              <Text dimColor>{g}</Text>
+              <Text color={look.color} dimColor={!look.color}>{look.glyph}</Text>
+            </Text>,
+            mark(n.verdict, n, isMine(n)),
+          ),
+        )
+      n.children.forEach((c, i) => child(c, '', i === n.children.length - 1))
+    }
+
+    for (const p of tree?.projects ?? []) {
+      if (!p.jobs.length) continue
+      rows.push(<Text key={`p:${p.path}`} dimColor wrap="truncate-end">{`${p.name} ${'─'.repeat(Math.max(2, inner - p.name.length - 1))}`}</Text>)
+      const open = p.jobs.filter(j => j.verdict !== 'finished')
+      const done = p.jobs.filter(j => j.verdict === 'finished')
+      open.forEach(job)
+      if (done.length) {
+        rows.push(
+          <Box key={`d:${p.path}`} width={inner} height={1}>
+            <Button key="tree-done" plain dimColor onPress={() => undefined}>
+              {`${doneOpen ? '▾' : '▸'} ${plural(done.length, 'finished job')}`}
+            </Button>
+          </Box>,
+        )
+        if (doneOpen) done.forEach(job)
+      }
+    }
+
+    // The action box for the selected row.
+    const pick = selected(tree, sel)
+    if (pick) {
+      const s = pick.session
+      const mine = s?.id === me
+      const canGo = !!s && isLive(s.verdict) && !mine
+      rows.push(
+        <Box key="box" flexDirection="column" borderStyle="round" borderColor={ACCENT} paddingX={1} width={inner} flexShrink={0}>
+          <Box flexDirection="row" justifyContent="space-between" width={inner - 4}>
+            <Text bold wrap="truncate-end">
+              {`${pick.node.label ? `${pick.node.label} ` : ''}${pick.node.name}`}
+              {s ? <Text dimColor>{`  ${s.id.slice(0, 8)}`}</Text> : null}
+            </Text>
+            <Button key="tree-close" plain dimColor onPress={() => undefined}>✕</Button>
+          </Box>
+          <Box flexDirection="row" gap={2} width={inner - 4}>
+            {canGo ? (
+              <Button key="tree-go" plain onPress={() => undefined}>
+                <Text color={INFO}>Go to chat ›</Text>
+              </Button>
+            ) : pick.node.startable ? (
+              <Button key="tree-start" plain onPress={() => undefined}>
+                <Text color={INFO}>Start chat ›</Text>
+              </Button>
+            ) : (
+              <Text dimColor>{mine ? 'This chat' : s ? 'Chat retired' : 'Not its turn yet'}</Text>
+            )}
+            <Button key="tree-note" plain onPress={() => undefined}>
+              <Text color={INFO}>Open note ›</Text>
+            </Button>
+          </Box>
+          {said ? wrapLines(said, inner - 4).map((line, j) => <Text key={`said${j}`} dimColor wrap="truncate-end">{line}</Text>) : null}
+        </Box>,
+      )
+    }
+
+    const nodes = allNodes(tree)
+    const live = nodes.filter(n => n.verdict === 'running').length
+    return (
+      <Box flexDirection="column" width={width}>
+        {tree === null ? <Text dimColor>Reading jobs…</Text> : null}
+        {tree && !nodes.length ? wrapLines(NO_JOBS, inner).map((line, j) => <Text key={`n${j}`} dimColor>{line}</Text>) : null}
+        {nodes.length ? <Text key="sum" dimColor>{`${plural(tree?.projects.reduce((a, p) => a + p.jobs.length, 0) ?? 0, 'job')} · ${live} running · press a row`}</Text> : null}
+        {rows as never}
+      </Box>
+    )
+  })
+}

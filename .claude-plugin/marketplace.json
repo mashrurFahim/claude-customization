@@ -1,13 +1,21 @@
 {
   "name": "claude-skills",
-  "owner": { "name": "mashrurFahim" },
-  "description": "Mods that go with the claude-skills skills",
+  "owner": {
+    "name": "mashrurFahim"
+  },
+  "description": "Skills and plugins from claude-skills: session-flow and its helpers",
   "plugins": [
+    {
+      "name": "session-flow",
+      "source": "./plugins/session-flow",
+      "description": "One job per chat, with notes that roll up: subtasks run one at a time in fresh sessions, chats hand off at the token limit, and a band above the prompt does any step it can't do by itself. Works in the terminal (iTerm2, Terminal.app, tmux, or printed commands) and the desktop app.",
+      "version": "1.0.0"
+    },
     {
       "name": "session-flow-buttons",
       "source": "./mods/session-flow-buttons",
-      "description": "Buttons for the session-flow skill: a band above the prompt that starts the next session, wakes the parent, or says the finished chat can be deleted, when session-flow can't do it by itself",
-      "version": "0.1.0"
+      "description": "Replaced by the session-flow plugin (install that instead; it has this band, the skill and the Stop hook). Old buttons band for the session-flow skill, kept for existing installs.",
+      "version": "0.1.1"
     }
   ]
 }

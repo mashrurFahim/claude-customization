@@ -489,16 +489,22 @@ def find_chat(sid):
     return None
 
 
-def retire(sid, iterm=""):
+def retire(sid, iterm="", auto_exit=False):
+    """Retire a session. A finished chat is left open: the user types /exit (terminal) or deletes
+    it (desktop), and its history goes to the trash once its process ends. With auto_exit (relay,
+    or the user asked to delete a chat), the terminal tab gets /exit typed into it and is closed."""
     if not re.fullmatch(r"[0-9a-f-]{36}", sid or ""):
         die(f"bad session id: {sid!r}", 2)
+    term = mode() == "terminal"
     if DRY:
         print(f"DRY retire: {sid}")
+        if not (term and iterm and auto_exit):
+            print(retire_step(term))
         return
     os.makedirs(STATE, exist_ok=True)
     with open(REAP_QUEUE, "a") as f:
         f.write(f"{sid}\t{iterm}\t{now()}\n")
-    if mode() == "terminal" and iterm:
+    if term and iterm and auto_exit:
         # Detached: let this turn end, type /exit into the tab, wait for the process, close the tab.
         subprocess.Popen([sys.executable, SELF, "_exit-tab", sid, iterm],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -506,12 +512,21 @@ def retire(sid, iterm=""):
         print("RETIRING: this chat exits in a few seconds; its history goes to the trash (kept "
               f"{TRASH_DAYS} days).")
     else:
+        # Detached: wait until the user ends this chat, then move it to the trash.
         subprocess.Popen([sys.executable, SELF, "_reap-wait", sid],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
-        offer({"kind": "delete", "title": "this chat"})
-        print("MANUAL STEP for the user: this chat's work is saved in its note. "
-              "You can delete this chat now.")
+        if not term:
+            offer({"kind": "delete", "title": "this chat"})
+        print(retire_step(term))
+
+
+def retire_step(term):
+    if term:
+        return ("MANUAL STEP for the user: this chat's work is saved in its note. Type /exit to "
+                f"close this chat; its history then goes to the trash (kept {TRASH_DAYS} days).")
+    return ("MANUAL STEP for the user: this chat's work is saved in its note. "
+            "You can delete this chat now.")
 
 
 def exit_tab(sid, iterm):
@@ -805,14 +820,14 @@ def cmd_relay(args):
     open_session(n, "relay", p["session"] if p else old)
     write_index(n.project())
     if not no_retire and old and old == os.environ.get("CLAUDE_CODE_SESSION_ID"):
-        retire(old, old_tab)
+        retire(old, old_tab, auto_exit=True)
 
 
 def cmd_retire(args):
     sid = args[0] if args else os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     it = os.environ.get("ITERM_SESSION_ID", "")
     it = it.split(":", 1)[1] if ":" in it else it
-    retire(sid, it if sid == os.environ.get("CLAUDE_CODE_SESSION_ID") else "")
+    retire(sid, it if sid == os.environ.get("CLAUDE_CODE_SESSION_ID") else "", auto_exit=True)
 
 
 def cmd_status(args):

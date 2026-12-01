@@ -60,6 +60,10 @@ fill "$A11" "Gist out" "Token is null after refresh."
 out=$($FLOW finish "$A11")
 echo "$out" | grep -q "DRY open (start): $A12" && ok "A11 finish opens A12" || bad "A11 finish opens A12: $out"
 echo "$out" | grep -q "DRY retire: 33333333" && ok "A11 finish retires its session" || bad "A11 finish retires its session"
+rt() { python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; flow.mode = lambda: '$1'; flow.retire('33333333-3333-3333-3333-333333333333', 'TAB', auto_exit=$2)"; }
+rt terminal False | grep -q "Type /exit to close this chat" && ok "terminal finish asks the user to /exit" || bad "terminal finish asks the user to /exit"
+rt manual False | grep -q "You can delete this chat now" && ok "desktop finish asks the user to delete" || bad "desktop finish asks the user to delete"
+rt terminal True | grep -q "MANUAL STEP" && bad "relay in terminal exits by itself" || ok "relay in terminal exits by itself"
 has "$A12" "Token is null after refresh." "gist passed A11 -> A12"
 has "$A1" "1.1 Read logs" "A11 result rolled up into A1"
 

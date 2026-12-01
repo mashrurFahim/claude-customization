@@ -76,7 +76,7 @@ When the Task's "done when" holds:
 1. Check that the claims are true now: files exist, tests pass, the branch is pushed. Write "not confirmed" for anything you couldn't check.
 2. Fill **Result** and **Gist out**.
 3. `flow finish "<note>"`. It refuses while a subtask is open or Result is empty; fix that and run it again. Then it rolls your Result up into the parent, starts the next subtask or wakes the parent (or reports the job complete), and retires this session.
-4. Reply with at most 4 lines: what was done, the note path, and what flow.py printed (the next session that opened, or the MANUAL STEP the user must take). Nothing after that. The chat closes by itself in the terminal.
+4. Reply with at most 4 lines: what was done, the note path, and what flow.py printed (the next session that opened, and the MANUAL STEP the user must take). Nothing after that. The chat stays open until the user closes it: in the terminal, flow.py tells them to type `/exit`.
 
 ## 5. Woken: roll up
 
@@ -97,7 +97,7 @@ A chat with no note yet (a plain chat that grew long): start a job for it with `
 
 ## Terminal and desktop app
 
-- **Terminal** (`CLAUDE_CODE_ENTRYPOINT` is `cli` and `~/.claude-shared/hooks/iterm-claude.sh` exists): flow.py opens the next session in a new iTerm tab, wakes a waiting parent by typing into its tab (or resumes it in a new tab if the tab is gone), and retires a finished session: it types `/exit` into its tab, closes the tab and moves the chat to the trash.
+- **Terminal** (`CLAUDE_CODE_ENTRYPOINT` is `cli` and `~/.claude-shared/hooks/iterm-claude.sh` exists): flow.py opens the next session in a new iTerm tab, wakes a waiting parent by typing into its tab (or resumes it in a new tab if the tab is gone), and retires a finished session by printing a **MANUAL STEP**: type `/exit` to close this chat. The tab is left open, and the chat moves to the trash once the user exits it. Only `flow relay` and `flow retire` (the user asked to delete a chat) type `/exit` into the tab and close it themselves.
 - **Desktop app, or company folders** (not tested yet; test it when installing the skill in the desktop app): flow.py prints a **MANUAL STEP** instead: start a new chat in a folder and send a given first message, go back to a parent chat and send a message, or delete this chat. Show the user that step word for word, as the last lines of your reply. flow.py also saves the step in `~/.claude/session-flow/pending/<session id>.json`. With the `session-flow-buttons` mod installed, a band above the prompt turns it into a button: **Start next session** opens a new chat with its first message filled in, and a wake is sent to the parent chat right away.
 - Never work around a guard or hook that keeps company work in the desktop app.
 

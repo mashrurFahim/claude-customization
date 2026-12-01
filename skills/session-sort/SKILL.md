@@ -42,7 +42,7 @@ It prints `queued: moves to <target> after this chat ends`. The move happens on 
 
 If the user wants to keep working in the right place now, offer a fresh chat there: write a short handoff (what was asked, done, decided, next steps; under 300 words) to `<config>/handoffs/<date>-<topic>.md`. Then, only in a terminal on macOS with `~/.claude-shared/hooks/iterm-claude.sh` present, run `iterm-claude.sh open "<target>" "<handoff file>" "$(uuidgen | tr 'A-Z' 'a-z')" "" "Handoff: <topic>"`. Otherwise give the handoff path and the command to start Claude there. Then the user ends this chat.
 
-**Mixed chats:** a chat moves whole. For each part that belongs elsewhere, offer a short note for that place (for example in its `.claude/sessions/` folder, as session-closeout does) or a fresh chat there with that part's handoff.
+**Mixed chats:** a chat moves whole. For each part that belongs elsewhere, offer a `session-flow` job for that place (`flow new` there, with the part as its Task) or a fresh chat there with that part's handoff.
 
 ## 4. Sort other chats
 
@@ -74,7 +74,7 @@ When it is a different job:
 
 1. **Pick the place** with the rules in step 2: a project, the projects folder (setup across all projects) or Common (one-off).
 2. **Ask once**, in one short question (with AskUserQuestion when it is available), naming the place: "Start a new chat in <place> (recommended)", "Do it here", or for a close call, the other place. Don't do the new job before the answer comes.
-3. **New chat:** write the new ask as a short starting prompt to `<config>/handoffs/<date>-<topic>.md`: the ask in the user's own words, only the facts from this chat it needs (paths, decisions, rules the user set), and where to start. Under 300 words; no secrets. Then:
+3. **New chat:** write the new ask as a short starting prompt to `<config>/handoffs/<date>-<topic>.md`. Its first line is `Run the session-flow skill: this is a new job.`, so the new chat starts a `session-flow` job with its own note. Then: the ask in the user's own words, only the facts from this chat it needs (paths, decisions, rules the user set), and where to start. Under 300 words; no secrets. Then:
    - Terminal on macOS with `~/.claude-shared/hooks/iterm-claude.sh`: `iterm-claude.sh open "<place>" "<prompt file>" "$(uuidgen | tr 'A-Z' 'a-z')" "" "Handoff: <topic>"`. It opens an iTerm tab there and the new chat starts on its own.
    - Desktop app, or no launcher: give the prompt file's path and the folder, and tell the user to start a chat there and paste it.
    Say in one line where it went, then carry on with this chat's job.

@@ -25,7 +25,7 @@ A Claude Code skill that turns "help me create a project" into a ready project f
    - `05-evals-and-rollout`: the test cases and the rollout plan
    - `06-build-workflow`: how coding agents work in the repo
    - `07-runtime`: where the agent runs, for example Claude Managed Agents
-4. **Writes the shared ground:** `CLAUDE.md`, `.claude/sessions/BOARD.md`, `.claude/sessions/PLAN.md` (every task has a goal, a "verify by" check and a risk tier) and `.claude/BUILD.md`.
+4. **Writes the shared ground:** `CLAUDE.md`, `.claude/sessions/PLAN.md` (every task has a goal, a "verify by" check and a risk tier) and `.claude/BUILD.md`.
 5. **Creates the build team** in `.claude/agents/`: `architect`, `builder`, `tester`, and `designer` for UI projects. Each rulebook lists what the agent can decide alone, what it must ask about, its minimum work, its hard limits and its token budget.
 6. **Build mode** ("build Phase N", "build everything"): the main session is the tech lead. Each task goes builder → designer → tester → reviews, all scaled by risk. Low- and medium-risk tasks merge into the phase branch; high-risk ones wait for your OK. It opens one PR per phase, and you merge.
 
@@ -37,7 +37,7 @@ flowchart TD
     C --> E[Ask up to 4 short rounds<br/>what & why · how it works · safety · how agents build it]
     D --> E
     E --> F[Write specs 00–07<br/>overview · agents · tools · orchestration<br/>guardrails · evals · build workflow · runtime]
-    F --> G[Write CLAUDE.md · BOARD.md · PLAN.md<br/>build team · BUILD.md]
+    F --> G[Write CLAUDE.md · PLAN.md<br/>build team · BUILD.md]
     G --> H([build Phase 1])
     H --> I{Run style}
     I -- sessions --> J[objective-sessions<br/>one background session per task]
@@ -71,7 +71,7 @@ flowchart TD
 Optional **Skill setup** section in `~/.claude/CLAUDE.md`, covering projects folders, subagents-only folders, the Playwright Python and the design systems folder. See the [README](../README.md#configuration-optional).
 
 ## Dependencies
-- `session-closeout`: the board format
+- `session-flow`: notes and the order of sessions
 - `objective-sessions`: the sessions run style
 - `ui-pipeline`: UI projects
 - `claude-api`: Claude API and Managed Agents code

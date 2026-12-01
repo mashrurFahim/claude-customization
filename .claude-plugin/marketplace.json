@@ -1,0 +1,13 @@
+{
+  "name": "claude-skills",
+  "owner": { "name": "mashrurFahim" },
+  "description": "Mods that go with the claude-skills skills",
+  "plugins": [
+    {
+      "name": "session-flow-buttons",
+      "source": "./mods/session-flow-buttons",
+      "description": "Buttons for the session-flow skill: a band above the prompt that starts the next session, wakes the parent, or says the finished chat can be deleted, when session-flow can't do it by itself",
+      "version": "0.1.0"
+    }
+  ]
+}

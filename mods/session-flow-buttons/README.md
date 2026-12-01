@@ -1,0 +1,16 @@
+# session-flow-buttons
+
+A Claude Code mod for the [session-flow](../../docs/session-flow.md) skill.
+
+When `flow.py` can't do a step by itself (in the desktop app, or when iTerm2 can't open a tab), it saves the step in `~/.claude/session-flow/pending/<session id>.json`. This mod shows each saved step as a band above the prompt:
+
+- **Start next session:** in the desktop app, opens a new chat in the right folder with its first message filled in (press Return to send it). In the terminal, opens it in a new iTerm2 tab.
+- **Wake parent:** sent to the parent chat right away through `$.session.send`, with no button needed. The button and **Copy message** appear only if that fails.
+- **Delete reminder:** a finished chat says its result is saved in its note and it can be deleted. Mods can't delete a desktop chat, so **Done** only closes the reminder.
+
+## Install
+```
+/plugin marketplace add mashrurFahim/claude-skills
+/plugin install session-flow-buttons@claude-skills
+```
+macOS only for now (`open`, `pbcopy`, iTerm2).

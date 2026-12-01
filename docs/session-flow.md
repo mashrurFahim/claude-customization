@@ -41,7 +41,7 @@ flowchart TD
 - **Gist:** each step's "Gist out" is copied into the next sibling's "Gist in". Each step's Result is copied into the parent's "Children's results".
 - **Token limit:** a Stop hook reads the chat's context size from its transcript. At 250K (set in `~/.claude/session-flow/config.json`) it asks the session once to write a Handoff and relay to a fresh session on the same note.
 - **Retiring:** in the terminal, the finished chat types `/exit` into its own iTerm tab, the tab closes, and the chat file moves to `~/.claude/session-flow/trash/<date>/`. The trash is emptied after 7 days.
-- **Desktop app:** opening chats and deleting them can't be automated there, so `flow.py` prints a one-line manual step instead. Not tested yet: the desktop app runs on a separate account, so test it when installing the skill there.
+- **Desktop app:** opening chats and deleting them can't be automated there, so `flow.py` prints a one-line manual step instead. Not tested yet: the desktop app runs on a separate account, so test it when installing the skill there. The [session-flow-buttons](../mods/session-flow-buttons/README.md) mod turns these manual steps into buttons above the prompt, and wakes the parent chat by itself.
 
 ## Use it when you say
 - "Start a new job: …", or `/session-flow`

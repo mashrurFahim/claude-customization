@@ -51,6 +51,7 @@ TRASH = os.path.join(STATE, "trash")
 PROMPTS = os.path.join(STATE, "prompts")
 REAP_QUEUE = os.path.join(STATE, "retire.tsv")
 MARKERS = os.path.join(STATE, "warned")
+PENDING = os.path.join(STATE, "pending")
 SETTINGS = os.path.join(STATE, "config.json")
 LAUNCHER = os.path.join(HOME, ".claude-shared", "hooks", "iterm-claude.sh")
 NOTES_DIR = "session-flow-note"
@@ -299,9 +300,30 @@ def open_session(note, why, parent_sid=""):
             print(f"OPENED {note.label() or 'root'} {note.name} in a new iTerm tab ({sid})")
             return True
         print(f"flow: launcher failed ({r.returncode}): {r.stderr.strip()}", file=sys.stderr)
+    offer({"kind": "start", "title": f"{note.label() or 'root'} {note.name}", "folder": folder,
+           "prompt": prompt, "note": note.path})
     print("MANUAL STEP for the user: start a new Claude chat in\n"
-          f"  {folder}\nand send this as the first message:\n  {prompt.replace(chr(10), ' ')}")
+          f"  {folder}\nand send this as the first message:\n  {prompt.replace(chr(10), ' ')}\n"
+          "(The session-flow band above the prompt has a button for this.)")
     return False
+
+
+def offer(step):
+    """Leave a step for the session-flow-buttons mod: a band with a button for it in this chat."""
+    me = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if DRY or not me:
+        return
+    os.makedirs(PENDING, exist_ok=True)
+    p = os.path.join(PENDING, f"{me}.json")
+    try:
+        data = json.load(open(p))
+    except Exception:
+        data = {"steps": []}
+    step = dict(step, id=f"{step['kind']}-{len(data['steps']) + 1}", at=now())
+    data["steps"].append(step)
+    with open(p + ".tmp", "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(p + ".tmp", p)
 
 
 def osa(script, *args):
@@ -396,8 +418,12 @@ def wake(parent):
                 parent.save()
                 print(f"WOKE {parent.label() or 'root'} {parent.name} (resumed in a new iTerm tab)")
                 return
+    offer({"kind": "wake", "title": f"{parent.label() or 'root'} {parent.name}",
+           "session": parent["session"], "folder": parent["folder"] or parent.project(),
+           "prompt": prompt, "note": parent.path})
     print("MANUAL STEP for the user: go back to the chat for "
-          f"\"{parent.name}\" and send:\n  {prompt.replace(chr(10), ' ')}")
+          f"\"{parent.name}\" and send:\n  {prompt.replace(chr(10), ' ')}\n"
+          "(The session-flow band above the prompt wakes it for you, or has a button for it.)")
 
 
 def pid_of(sid):
@@ -452,8 +478,9 @@ def retire(sid, iterm=""):
         subprocess.Popen([sys.executable, SELF, "_reap-wait", sid],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
+        offer({"kind": "delete", "title": "this chat"})
         print("MANUAL STEP for the user: this chat's work is saved in its note. "
-              "Delete this chat now (in the desktop app: the chat's menu, Delete).")
+              "You can delete this chat now.")
 
 
 def exit_tab(sid, iterm):

@@ -31,6 +31,10 @@ flowchart LR
 
 `project-prep` plans and `objective-sessions` runs. Neither calls the other's mode back, so they can't loop.
 
+## Mods
+
+[session-flow-buttons](mods/session-flow-buttons/README.md) adds buttons for session-flow's manual steps (start the next session, wake the parent). Install it with `/plugin marketplace add mashrurFahim/claude-skills`, then `/plugin install session-flow-buttons@claude-skills`.
+
 ## Install
 
 1. Copy the skills you want into your personal skills folder (available in every project):

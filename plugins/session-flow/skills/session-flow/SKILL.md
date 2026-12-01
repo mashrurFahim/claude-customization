@@ -116,7 +116,7 @@ flow.py works out by itself where the chat runs:
 | `flow config [<key> [<value> \| --unset]]` | show all settings, show one, set one, or reset one (`separation.enabled` style keys work) |
 | `flow open-step <step id> [--session <id>]` | do a step the band shows (start or wake) with the terminal opener; the band's buttons call it. Exit 3 means it must be done by hand (the command is printed) |
 | `flow apply-userconfig '<json>'` | write the plugin's install answers into `config.json`: the first time only answers that differ from the defaults, later only answers that changed, so hand edits stay |
-| `flow doctor` | check Python, settings, the Stop hook, the opener, gitignored notes and the desktop app; prints a fix for each problem |
+| `flow doctor` | check Python, settings, the token limit (shown in K), the Stop hook, the opener, gitignored notes and the desktop app; prints a fix for each problem |
 | `flow retire [<session id>]` | retire a session by hand (the user asked to delete a chat) |
 | `flow reap` | trash chats whose process has ended, and empty trash older than `trash_days` |
 | `flow tokens <transcript.jsonl>` | a chat's context size |
@@ -127,12 +127,12 @@ Retired chats wait in `<config dir>/session-flow/trash/<date>/` for `trash_days`
 
 ## Settings
 
-All settings live in `<config dir>/session-flow/config.json`; a missing file or key means the default, and a bad value falls back to the default. Change them with `flow config <key> <value>`, or with the plugin's install questions (`/config` in Claude Code): at each session start the plugin writes an answer into `config.json` only when it differs from the default (first time) or changed since last time, so a value set with `flow config` is kept until that answer changes. The questions cover `separation` (on/off and protected folders, comma-separated), `opener`, `auto_retire`, `trash_days` and `token_limit`.
+All settings live in `<config dir>/session-flow/config.json`; a missing file or key means the default, and a bad value falls back to the default. Change them with `flow config <key> <value>`, or with the plugin's install questions (`/config` in Claude Code): at each session start the plugin writes an answer into `config.json` only when it differs from the default (first time) or changed since last time, so a value set with `flow config` is kept until that answer changes. The questions cover `separation` (on/off and protected folders, comma-separated), `opener`, `auto_retire`, `trash_days` and `token_limit` (in thousands: 250 means 250K).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `token_limit` | `250000` | context size at which a session hands off (`FLOW_TOKENS` overrides it for one run) |
-| `folder_limits` | `{}` | a different limit inside a folder, e.g. `{"~/big-repo": 400000}` |
+| `token_limit` | `250` | context size, in thousands of tokens, at which a session hands off (`250` = 250K; `FLOW_TOKENS` overrides it for one run, also in thousands). A value of 10000 or more is read as raw tokens, so old configs keep working |
+| `folder_limits` | `{}` | a different limit inside a folder, in thousands, e.g. `{"~/big-repo": 400}` |
 | `note_root` | `"git"` | where notes live: `git` (the git root, else the folder), `folder` (the chat's folder), or one fixed folder for all notes |
 | `separation` | `{"enabled": false, "protected": []}` | protected folders get manual steps only, never terminal tabs |
 | `opener` | `"auto"` | `auto`, `iterm`, `terminal`, `tmux` or `print` (see above) |

@@ -39,7 +39,7 @@ flowchart TD
 
 - **`flow.py` makes every decision:** which session opens next, which one wakes, which one is retired. It refuses to finish a parent with an open subtask, to finish without a Result, to start a second subtask while one runs, and to hand off a session that has open subtasks.
 - **Gist:** each step's "Gist out" is copied into the next sibling's "Gist in". Each step's Result is copied into the parent's "Children's results".
-- **Token limit:** a Stop hook reads the chat's context size from its transcript. At the limit (250K by default) it asks the session once to write a Handoff and relay to a fresh session on the same note.
+- **Token limit:** a Stop hook reads the chat's context size from its transcript. At the limit (250K by default; set in thousands, so `token_limit: 250` means 250K) it asks the session once to write a Handoff and relay to a fresh session on the same note.
 - **Terminal:** new sessions open in a new tab through an opener: iTerm2, Terminal.app, tmux, or `print` (the command is printed for you to run). `auto` picks one. A waiting parent is woken by typing into its tab.
 - **Retiring:** a finished chat asks you to type `/exit`; its history then moves to the trash (`~/.claude/session-flow/trash/<date>/`), emptied after 7 days. Move a `.jsonl` back to `~/.claude/projects/<folder>/` to restore it.
 - **Desktop app:** opening, waking and deleting chats can't be scripted there, so `flow.py` saves a manual step. The plugin's band turns it into a button (**Start next session** opens a new chat with its first message filled in; the parent is woken by itself).

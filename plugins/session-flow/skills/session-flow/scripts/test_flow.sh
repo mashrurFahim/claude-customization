@@ -122,11 +122,21 @@ sub "$B" '^session: 666.*' 'session: 88888888-8888-8888-8888-888888888888'
 # Done notes never hand off; per-folder limits.
 sub "$B1" '^status: .*' 'status: done'
 [ -z "$(hook 77777777-7777-7777-7777-777777777777)" ] && ok "hook: skips a finished session" || bad "hook: skips a finished session"
-echo "{\"token_limit\": 250000, \"folder_limits\": {\"$T/proj\": 100}}" > "$CLAUDE_CONFIG_DIR/session-flow/config.json"
+echo "{\"token_limit\": 250, \"folder_limits\": {\"$T/proj\": 100}}" > "$CLAUDE_CONFIG_DIR/session-flow/config.json"
 C=$(CLAUDE_CODE_SESSION_ID=12121212-1212-1212-1212-121212121212 $FLOW new "$T/proj" "Folder limit")
-echo '{"type":"assistant","message":{"usage":{"input_tokens":500}}}' > "$TR"
+echo '{"type":"assistant","message":{"usage":{"input_tokens":150000}}}' > "$TR"
 hook 12121212-1212-1212-1212-121212121212 | grep -q block && ok "hook: folder limit applies inside folder" || bad "hook: folder limit applies inside folder"
 echo "{\"session_id\":\"34343434-3434-3434-3434-343434343434\",\"transcript_path\":\"$TR\",\"cwd\":\"$T\"}" | $FLOW hook-stop | grep -q block && bad "hook: folder limit stays in its folder" || ok "hook: folder limit stays in its folder"
+
+# Limits are typed in thousands (250 = 250K); 10000 or more is read as raw tokens (old configs).
+lim() { python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; print(flow.limit())"; }
+CFL="$CLAUDE_CONFIG_DIR/session-flow/config.json"; cp "$CFL" "$T/cfl.bak"
+echo '{"token_limit": 250}' > "$CFL"; [ "$(lim)" = 250000 ] && ok "limit: config 250 means 250K" || bad "limit: config 250 -> $(lim)"
+echo '{"token_limit": 250000}' > "$CFL"; [ "$(lim)" = 250000 ] && ok "limit: old raw 250000 still works" || bad "limit: raw 250000 -> $(lim)"
+[ "$(FLOW_TOKENS=250 lim)" = 250000 ] && [ "$(FLOW_TOKENS=300000 lim)" = 300000 ] && ok "limit: FLOW_TOKENS in thousands, raw still works" || bad "limit: FLOW_TOKENS"
+$FLOW config token_limit 300 >/dev/null && [ "$(lim)" = 300000 ] && ok "limit: flow config 300 means 300K" || bad "limit: flow config -> $(lim)"
+$FLOW doctor 2>/dev/null | grep -q "token limit: 300K" && ok "doctor: shows the limit in K" || bad "doctor: limit in K"
+cp "$T/cfl.bak" "$CFL"
 
 # Relay keeps handover history.
 has "$A12" "^handovers: 44444444-4444-4444-4444-444444444444$" "relay records the old session in handovers"
@@ -206,7 +216,7 @@ git -C "$G" check-ignore -q sub/session-flow-note/x && ok "gitignore: subfolder 
 # ---------- settings ----------
 CF="$CLAUDE_CONFIG_DIR/session-flow/config.json"
 mv "$CF" "$T/cf.bak"
-[ "$($FLOW config token_limit)" = 250000 ] && ok "config: default token_limit" || bad "config: default token_limit"
+[ "$($FLOW config token_limit)" = 250 ] && ok "config: default token_limit" || bad "config: default token_limit"
 [ "$($FLOW config opener)" = '"auto"' ] && ok "config: default opener auto" || bad "config: default opener"
 [ "$($FLOW config separation.enabled)" = false ] && ok "config: separation off by default" || bad "config: separation default"
 [ "$($FLOW config auto_retire)" = true ] && [ "$($FLOW config trash_days)" = 7 ] && ok "config: auto_retire and trash_days defaults" || bad "config: retire defaults"
@@ -221,9 +231,9 @@ $FLOW config separation.enabled true >/dev/null && [ "$($FLOW config separation)
 $FLOW config separation --unset >/dev/null; $FLOW config opener --unset >/dev/null
 [ "$($FLOW config opener)" = '"auto"' ] && ok "config: unset goes back to default" || bad "config: unset"
 echo '{"token_limit": "lots", "opener": "print"}' > "$CF"
-[ "$($FLOW config token_limit)" = 250000 ] && [ "$($FLOW config opener)" = '"print"' ] && ok "config: a bad value falls back, good ones kept" || bad "config: bad value fallback"
+[ "$($FLOW config token_limit)" = 250 ] && [ "$($FLOW config opener)" = '"print"' ] && ok "config: a bad value falls back, good ones kept" || bad "config: bad value fallback"
 echo '{not json' > "$CF"
-[ "$($FLOW config token_limit 2>/dev/null)" = 250000 ] && ok "config: broken file falls back to defaults" || bad "config: broken file"
+[ "$($FLOW config token_limit 2>/dev/null)" = 250 ] && ok "config: broken file falls back to defaults" || bad "config: broken file"
 echo '{"session_id":"56565656-5656-5656-5656-565656565656","transcript_path":"/nope","cwd":"/nope"}' | $FLOW hook-stop; [ $? = 0 ] && ok "hook: never fails on a broken config or bad input" || bad "hook: failed"
 echo '{}' > "$CF"
 
@@ -380,14 +390,17 @@ echo "$out" | grep -q "ALREADY" && grep -q '"status": "already started (working)
 UC="$T/uc"; mkdir -p "$UC"
 au() { CLAUDE_CONFIG_DIR="$UC" $FLOW apply-userconfig "$1" 2>&1; }
 cf() { CLAUDE_CONFIG_DIR="$UC" $FLOW config "$1"; }
-DEF='{"separation":false,"protected_folders":"","opener":"auto","auto_retire":true,"trash_days":7,"token_limit":250000}'
+DEF='{"separation":false,"protected_folders":"","opener":"auto","auto_retire":true,"trash_days":7,"token_limit":250}'
 out=$(au "$DEF"); [ -z "$out" ] && [ ! -f "$UC/session-flow/config.json" ] && ok "apply-userconfig: first run with defaults writes nothing" || bad "apply-userconfig defaults: $out"
 CLAUDE_CONFIG_DIR="$UC" $FLOW config separation '{"enabled": true, "protected": ["~/co"]}' >/dev/null
 out=$(au "$DEF"); [ "$(cf separation.enabled)" = true ] && ok "apply-userconfig: unchanged answers keep hand edits" || bad "apply-userconfig undid a hand edit: $out"
-out=$(au '{"separation":false,"protected_folders":"~/a, ~/b ;~/c","opener":"tmux","auto_retire":false,"trash_days":3,"token_limit":400000}')
-[ "$(cf opener)" = '"tmux"' ] && [ "$(cf trash_days)" = 3 ] && [ "$(cf token_limit)" = 400000 ] && [ "$(cf auto_retire)" = false ] && [ "$(cf separation.enabled)" = true ] && ok "apply-userconfig: changed answers are written, an unchanged one keeps the hand edit" || bad "apply-userconfig change: $out"
+out=$(au '{"separation":false,"protected_folders":"~/a, ~/b ;~/c","opener":"tmux","auto_retire":false,"trash_days":3,"token_limit":400}')
+[ "$(cf opener)" = '"tmux"' ] && [ "$(cf trash_days)" = 3 ] && [ "$(cf token_limit)" = 400 ] && [ "$(cf auto_retire)" = false ] && [ "$(cf separation.enabled)" = true ] && ok "apply-userconfig: changed answers are written, an unchanged one keeps the hand edit" || bad "apply-userconfig change: $out"
 [ "$(cf separation.protected)" = '["~/a", "~/b", "~/c"]' ] && ok "apply-userconfig: protected folders split on , and ;" || bad "apply-userconfig protected: $(cf separation.protected)"
 out=$(au '{"opener":"bogus","trash_days":-1}'); [ "$(cf opener)" = '"tmux"' ] && echo "$out" | grep -q "skipped" && ok "apply-userconfig: bad answers are skipped" || bad "apply-userconfig bad: $out"
+UK="$T/uk"; mkdir -p "$UK"
+CLAUDE_CONFIG_DIR="$UK" $FLOW apply-userconfig '{"token_limit":300}' >/dev/null
+[ "$(CLAUDE_CONFIG_DIR="$UK" python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; print(flow.limit())")" = 300000 ] && ok "apply-userconfig: token_limit 300 means 300K" || bad "apply-userconfig: token_limit thousands"
 au 'nope' >/dev/null; [ $? = 2 ] && ok "apply-userconfig: non-JSON refused" || bad "apply-userconfig non-JSON"
 
 # ---------- start (the job tree pane's Start chat) and goto --desktop ----------

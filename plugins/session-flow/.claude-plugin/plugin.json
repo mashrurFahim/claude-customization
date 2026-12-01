@@ -1,6 +1,6 @@
 {
   "name": "session-flow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "One job per chat, with notes that roll up: split work into subtasks that run one at a time in fresh sessions, hand off at the token limit, and a band above the prompt for any step it can't do by itself",
   "author": {
     "name": "mashrurFahim"
@@ -54,9 +54,9 @@
     },
     "token_limit": {
       "type": "number",
-      "title": "Token limit",
-      "description": "Context size at which a session hands off to a fresh one",
-      "default": 250000
+      "title": "Token limit (thousands)",
+      "description": "Context size, in thousands of tokens, at which a session hands off to a fresh one: 250 means 250K",
+      "default": 250
     },
     "tree_pane": {
       "type": "string",

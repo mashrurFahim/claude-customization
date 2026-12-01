@@ -56,7 +56,7 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
 
 Settings: <CLAUDE_CONFIG_DIR or ~/.claude>/session-flow/config.json (see `flow.py config`).
 Environment: FLOW_DRY=1 prints actions instead of opening, waking or retiring sessions.
-FLOW_MANUAL=1 prints manual steps (as in the desktop app). FLOW_TOKENS overrides the limit.
+FLOW_MANUAL=1 prints manual steps (as in the desktop app). FLOW_TOKENS overrides the limit (in thousands: 250 = 250K).
 FLOW_LOCK_TIMEOUT sets how long to wait for the notes lock (seconds, default 30).
 FLOW_DESKTOP_DIR overrides the desktop app's data folder (holding claude-code-sessions).
 """
@@ -141,8 +141,9 @@ def write_atomic(path, text):
 # ---------- settings ----------
 
 DEFAULTS = {
-    "token_limit": 250_000,       # tokens of context before a session hands off
-    "folder_limits": {},          # {"<folder>": tokens}: a different limit inside a folder
+    "token_limit": 250,           # thousands of tokens of context before a session hands off
+                                  # (250 = 250K; a value of 10000 or more is read as raw tokens)
+    "folder_limits": {},          # {"<folder>": thousands}: a different limit inside a folder
     "note_root": "git",           # where a chat's notes live: "git" (git root, else the folder),
                                   # "folder" (the chat's folder), or one fixed folder path
     "separation": {"enabled": False, "protected": []},  # protected folders: manual steps only
@@ -155,8 +156,8 @@ DEFAULTS = {
     "project_folders": [],        # parent folders whose direct subfolders are projects
 }
 CONFIG_HELP = {
-    "token_limit": "context size (tokens) at which a session hands off to a fresh one",
-    "folder_limits": 'per-folder token limits, e.g. {"~/big-repo": 400000}',
+    "token_limit": "context size, in thousands of tokens, at which a session hands off (250 = 250K)",
+    "folder_limits": 'per-folder token limits in thousands, e.g. {"~/big-repo": 400}',
     "note_root": '"git" (default), "folder", or a fixed folder for all notes',
     "separation": 'protected folders never get terminal tabs, e.g. {"enabled": true, "protected": ["~/Work/Company"]}',
     "opener": "how new sessions open in the terminal: auto, iterm, terminal, tmux or print",
@@ -207,7 +208,9 @@ def valid(key, v):
         return (isinstance(v, dict) and isinstance(v.get("enabled", False), bool)
                 and isinstance(v.get("protected", []), list))
     if key == "folder_limits":
-        return isinstance(v, dict) and all(isinstance(x, int) and x > 0 for x in v.values())
+        return isinstance(v, dict) and all(is_num(x) for x in v.values())
+    if key == "token_limit":
+        return is_num(v)
     if isinstance(d, bool):
         return isinstance(v, bool)
     if isinstance(d, int):
@@ -217,6 +220,25 @@ def valid(key, v):
     if isinstance(d, str):
         return isinstance(v, str)
     return True
+
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
+RAW_FROM = 10_000  # a limit of this or more is raw tokens (old configs); below it, thousands
+
+
+def to_tokens(v):
+    """A limit as the user typed it -> tokens: 250 -> 250000; 10000 or more stays as is."""
+    v = float(v)
+    return int(v) if v >= RAW_FROM else int(round(v * 1000))
+
+
+def k_str(tokens):
+    """250000 -> '250K'."""
+    k = tokens / 1000
+    return f"{k:g}K"
 
 
 def protected(folder):
@@ -1165,16 +1187,22 @@ def log(msg):
 # ---------- tokens ----------
 
 def limit(cwd=""):
-    """FLOW_TOKENS, else the deepest folder_limits entry for cwd, else token_limit."""
-    if os.environ.get("FLOW_TOKENS"):
-        return int(os.environ["FLOW_TOKENS"])
+    """Tokens: FLOW_TOKENS, else the deepest folder_limits entry for cwd, else token_limit.
+    Each is typed in thousands (250 = 250K); 10000 or more is read as raw tokens."""
+    env = os.environ.get("FLOW_TOKENS", "").strip().upper().rstrip("K")
+    if env:
+        try:
+            if float(env) > 0:
+                return to_tokens(env)
+        except ValueError:
+            pass
     c = cfg()
     best, best_len = None, -1
     for folder, n in (c.get("folder_limits") or {}).items():
         f = expand(folder)
         if cwd and under(cwd, f) and len(f) > best_len:
             best, best_len = n, len(f)
-    return int(best if best is not None else c["token_limit"])
+    return to_tokens(best if best is not None else c["token_limit"])
 
 
 def context_tokens(transcript):
@@ -1228,11 +1256,11 @@ def hook_stop():
     k = f"{tokens // 1000}K"
     py = "python" if IS_WIN else "python3"
     if note:
-        reason = (f"session-flow: this chat is at {k} tokens (limit {lim // 1000}K). Hand off now, "
+        reason = (f"session-flow: this chat is at {k} tokens (limit {k_str(lim)}). Hand off now, "
                   f"as the session-flow skill says under 'Token limit': write the Handoff section "
                   f"of {note.path}, then run: {py} \"{SELF}\" relay \"{note.path}\"")
     else:
-        reason = (f"session-flow: this chat is at {k} tokens (limit {lim // 1000}K) and is not in a "
+        reason = (f"session-flow: this chat is at {k} tokens (limit {k_str(lim)}) and is not in a "
                   f"session-flow job. Follow the session-flow skill's 'Token limit' step for a chat "
                   f"with no note: start a job for it, write its Handoff, then relay.")
     print(json.dumps({"decision": "block", "reason": reason}))
@@ -1850,6 +1878,13 @@ def cmd_doctor(args):
             warn(f"unknown settings ignored: {', '.join(unknown)}")
         if not bad:
             ok(f"settings: {SETTINGS if data else 'defaults (no config.json yet)'}")
+    lim = limit()
+    folders = {f: k_str(to_tokens(n)) for f, n in (cfg().get("folder_limits") or {}).items()}
+    extra = "".join(f", {f}: {k}" for f, k in folders.items())
+    src = " (FLOW_TOKENS)" if os.environ.get("FLOW_TOKENS") else ""
+    (ok if lim >= 20_000 else warn)(
+        f"token limit: {k_str(lim)}{src}{extra}",
+        f"a limit this small hands off almost at once; set it in thousands: python3 {sq(SELF)} config token_limit 250")
     try:
         os.makedirs(STATE, exist_ok=True)
         probe = os.path.join(STATE, f".probe-{os.getpid()}")

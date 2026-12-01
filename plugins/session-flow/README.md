@@ -144,15 +144,15 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 | Terminal opener | `opener` | `auto` |
 | Auto-retire finished chats | `auto_retire` | on |
 | Trash days | `trash_days` | `7` |
-| Token limit | `token_limit` | `250000` |
+| Token limit (thousands) | `token_limit` | `250` (250K tokens) |
 | Job tree pane | (plugin only) | `auto` |
 
 **All keys in `config.json`.** Show them with `flow.py config`, set one with `flow.py config <key> <value>`, reset one with `flow.py config <key> --unset`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `token_limit` | `250000` | context size at which a chat hands off |
-| `folder_limits` | `{}` | a different limit in a folder, e.g. `{"~/big-repo": 400000}` |
+| `token_limit` | `250` | context size, in thousands of tokens, at which a chat hands off (`250` = 250K). A value of 10000 or more is read as raw tokens, so old configs keep working |
+| `folder_limits` | `{}` | a different limit in a folder, in thousands, e.g. `{"~/big-repo": 400}` |
 | `note_root` | `"git"` | where notes live: `git` (repo root, else the folder), `folder` (the chat's folder), or one fixed folder for all notes |
 | `separation` | `{"enabled": false, "protected": []}` | protected folders get manual steps only, never terminal tabs |
 | `opener` | `"auto"` | `auto`, `iterm`, `terminal`, `tmux` or `print` |
@@ -168,7 +168,7 @@ Example (`config.json`):
 ```json
 {
   "opener": "tmux",
-  "token_limit": 300000,
+  "token_limit": 300,
   "project_folders": ["~/code"]
 }
 ```

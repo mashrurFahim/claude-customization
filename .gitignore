@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# session-flow notes are local per machine
+session-flow-note/

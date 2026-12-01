@@ -148,6 +148,21 @@ $FLOW tree --json "$T/p2/session-flow-note" > "$J"
 [ "$(tq 'jobs["Live job"]["verdict"]')" = running ] && ok "tree: running verdict" || bad "tree: running verdict"
 [ "$(tq 'd["projects"][0]["name"]')" = p2 ] && ok "tree: project name from folder" || bad "tree: project name from folder"
 
+# tree --json --cwd: only the chat's own project, labelled Kind/name or Kind.
+W="$T/work"; export FLOW_WORK_BASE="$W"
+mkdir -p "$W/Personal/proj-a/src" "$W/Personal/proj-b" "$W/Company/acme"
+$FLOW new "$W/Personal" "Personal job" >/dev/null
+$FLOW new "$W/Personal/proj-a" "A job" >/dev/null
+$FLOW new "$W/Personal/proj-b" "B job" >/dev/null
+$FLOW new "$W/Company/acme" "Acme job" >/dev/null
+cw() { $FLOW tree --json --cwd "$1" > "$J"; tq '[(p["name"], [j["name"] for j in p["jobs"]]) for p in d["projects"]]'; }
+[ "$(cw "$W/Personal/proj-a/src")" = "[('Personal/proj-a', ['A job'])]" ] && ok "tree --cwd: Personal project only, from a subfolder" || bad "tree --cwd: Personal project: $(cw "$W/Personal/proj-a/src")"
+[ "$(cw "$W/Personal")" = "[('Personal', ['Personal job'])]" ] && ok "tree --cwd: Personal folder itself only" || bad "tree --cwd: Personal folder: $(cw "$W/Personal")"
+[ "$(cw "$W/Company/acme")" = "[('Company/acme', ['Acme job'])]" ] && ok "tree --cwd: Company project only" || bad "tree --cwd: Company project: $(cw "$W/Company/acme")"
+[ "$(cw "$W/Company")" = "[]" ] && ok "tree --cwd: no notes gives an empty list" || bad "tree --cwd: empty: $(cw "$W/Company")"
+[ "$(cw "$T/p2")" = "[('p2', ['Live job'])]" ] && ok "tree --cwd: elsewhere uses the folder name" || bad "tree --cwd: elsewhere: $(cw "$T/p2")"
+unset FLOW_WORK_BASE
+
 # .gitignore: notes are local, so a git project ignores session-flow-note/ by itself.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 [ -e "$T/proj/.gitignore" ] && bad "gitignore: none outside git" || ok "gitignore: none outside git"

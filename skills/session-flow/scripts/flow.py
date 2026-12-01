@@ -22,9 +22,10 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         Exit the session, then move its chat to the trash (kept 7 days).
   flow.py status <note | project-root>
         Show the tree with each note's status.
-  flow.py tree --json [<root> ...]
+  flow.py tree --json [<root> ...] [--cwd <dir>]
         Print every job under the roots (session-flow-note folders, globs allowed; default
         ROOTS) as JSON, with a verdict per note and per session. For the Chat Inventory mod.
+        --cwd <dir> shows only the one project <dir> belongs to (see cwd_project).
   flow.py index <project-root>
         Rewrite session-flow-note/INDEX.md.
   flow.py hook-stop
@@ -931,7 +932,28 @@ def tree_node(d, label, trash):
     }
 
 
-def build_tree(roots):
+# Base of the Personal/Company projects folders (FLOW_WORK_BASE overrides it for tests).
+WORK_BASE = os.path.expanduser(os.environ.get("FLOW_WORK_BASE") or "~/Work/Claude")
+WORK_KINDS = ("Personal", "Company")
+
+
+def cwd_project(cwd):
+    """(project folder, label) for the one project a chat's folder belongs to.
+    <base>/<Kind>/<name>/... -> <name> folder, 'Kind/name'; <base>/<Kind> itself -> 'Kind';
+    anywhere else -> the git root (or the folder itself), labelled by its folder name."""
+    cwd = os.path.realpath(os.path.abspath(os.path.expanduser(cwd)))
+    base = os.path.realpath(WORK_BASE)
+    rel = os.path.relpath(cwd, base)
+    parts = [] if rel.startswith("..") else [x for x in rel.split(os.sep) if x not in ("", ".")]
+    if parts and parts[0] in WORK_KINDS:
+        if len(parts) == 1:
+            return os.path.join(base, parts[0]), parts[0]
+        return os.path.join(base, parts[0], parts[1]), f"{parts[0]}/{parts[1]}"
+    root = project_root(cwd)
+    return root, os.path.basename(root.rstrip(os.sep)) or root
+
+
+def build_tree(roots, labels=None):
     import glob
     trash = trashed_ids()
     projects, seen = [], set()
@@ -954,13 +976,28 @@ def build_tree(roots):
                 if node:
                     jobs.append(node)
             proj = os.path.dirname(base)
-            projects.append({"name": os.path.basename(proj), "path": proj, "jobs": jobs})
+            name = (labels or {}).get(proj) or os.path.basename(proj)
+            projects.append({"name": name, "path": proj, "jobs": jobs})
     return {"generatedAt": dt.datetime.now().isoformat(timespec="seconds"), "projects": projects}
 
 
 def cmd_tree(args):
-    roots = [a for a in args if not a.startswith("--")] or ROOTS
-    print(json.dumps(build_tree(roots), indent=1 if "--pretty" in args else None))
+    import glob
+    args, cwd = list(args), None
+    if "--cwd" in args:
+        i = args.index("--cwd")
+        cwd = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+    if cwd is not None:
+        if not cwd:
+            print("--cwd needs a folder", file=sys.stderr)
+            sys.exit(64)
+        proj, label = cwd_project(cwd)
+        # glob.escape: a folder name with [ or * must not act as a pattern.
+        data = build_tree([glob.escape(os.path.join(proj, NOTES_DIR))], {proj: label})
+    else:
+        data = build_tree([a for a in args if not a.startswith("--")] or ROOTS)
+    print(json.dumps(data, indent=1 if "--pretty" in args else None))
 
 
 def main():

@@ -107,7 +107,7 @@ A chat with no note yet (a plain chat that grew long): start a job for it with `
 |---|---|
 | `flow status <note or project>` | the tree with each step's status |
 | `flow index <project>` | rewrite `session-flow-note/INDEX.md` (open and done jobs) |
-| `flow tree --json [<root> ...]` | every job as JSON for the Chat Inventory mod: notes nested, each with a verdict (`running`, `waiting`, `token-limit`, `finished`, `deleted`, `pending`) and its sessions oldest first (earlier ones `handover`). Roots are `session-flow-note` folders (globs allowed); with none, the `ROOTS` list in flow.py. Bad notes are skipped |
+| `flow tree --json [<root> ...] [--cwd <dir>]` | every job as JSON for the Chat Inventory mod: notes nested, each with a verdict (`running`, `waiting`, `token-limit`, `finished`, `deleted`, `pending`) and its sessions oldest first (earlier ones `handover`). Roots are `session-flow-note` folders (globs allowed); with none, the `ROOTS` list in flow.py. `--cwd <dir>` shows only the project `<dir>` belongs to: under `~/Work/Claude/<Personal\|Company>/<name>` that folder, named `Personal/<name>`; in `~/Work/Claude/Personal` (or `Company`) itself, only its own notes, named `Personal`; elsewhere the git root or `<dir>`. No notes there gives an empty list. Bad notes are skipped |
 | `flow retire [<session id>]` | retire a session by hand (the user asked to delete a chat) |
 | `flow reap` | trash chats whose process has ended, and empty trash older than 7 days |
 | `flow tokens <transcript.jsonl>` | a chat's context size |

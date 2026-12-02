@@ -36,8 +36,8 @@ flowchart LR
 [session-flow](plugins/session-flow/README.md) is a plugin: the skill plus its Stop hook, a band of buttons above the prompt for steps it can't do by itself, and a job tree pane (`/flow-tree`). Install it with:
 
 ```
-/plugin marketplace add mashrurFahim/claude-customization
-/plugin install session-flow@claude-customization
+/plugin marketplace add mashrurFahim/customize-claude
+/plugin install session-flow@customize-claude
 ```
 
 The older [session-flow-buttons](mods/session-flow-buttons/README.md) mod is replaced by it; uninstall that one if you have it.

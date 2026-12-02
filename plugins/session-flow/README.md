@@ -17,8 +17,8 @@ It works in the terminal (`claude` CLI) and in the Claude desktop app.
 In Claude Code:
 
 ```
-/plugin marketplace add mashrurFahim/claude-customization
-/plugin install session-flow@claude-customization
+/plugin marketplace add mashrurFahim/customize-claude
+/plugin install session-flow@customize-claude
 ```
 
 Answer the install questions (all have defaults; see [Settings](#settings)), then start a new chat. The plugin brings:
@@ -31,7 +31,7 @@ Answer the install questions (all have defaults; see [Settings](#settings)), the
 Check the setup:
 
 ```bash
-python3 ~/.claude/plugins/cache/claude-customization/session-flow/*/skills/session-flow/scripts/flow.py doctor
+python3 ~/.claude/plugins/cache/customize-claude/session-flow/*/skills/session-flow/scripts/flow.py doctor
 ```
 
 (Or ask Claude: "run flow doctor".) Each problem comes with the fix.
@@ -42,8 +42,8 @@ No band and no pane, but the notes, subtasks, handoffs and terminal tabs all wor
 
 1. Copy the skill into your skills folder:
    ```bash
-   git clone https://github.com/mashrurFahim/claude-customization
-   cp -R claude-customization/plugins/session-flow/skills/session-flow ~/.claude/skills/
+   git clone https://github.com/mashrurFahim/customize-claude
+   cp -R customize-claude/plugins/session-flow/skills/session-flow ~/.claude/skills/
    ```
 2. Add the Stop hook to `~/.claude/settings.json` (merge it into any `hooks` you already have):
    ```json
@@ -198,7 +198,7 @@ Turn `auto_retire` off to keep finished chats where they are. Every action is lo
 | Problem | Fix |
 |---|---|
 | A long chat never hands off | `flow doctor`: the Stop hook is missing. Install the plugin, or add the hook by hand |
-| Hands off twice, or two bands | The plugin and a hand-made Stop hook (or the old `session-flow-buttons` plugin) are both installed. Remove one: `/plugin uninstall session-flow-buttons@claude-customization` |
+| Hands off twice, or two bands | The plugin and a hand-made Stop hook (or the old `session-flow-buttons` plugin) are both installed. Remove one: `/plugin uninstall session-flow-buttons@customize-claude` |
 | No new tab opens; a command is printed | You're on the `print` opener (or Linux without tmux, or a protected folder). Run the printed command, or set `opener` |
 | macOS: "not allowed to send Apple events" | System Settings → Privacy & Security → Automation: allow your terminal to control iTerm2 / Terminal |
 | New iTerm2 tab starts its own `claude` | Your iTerm2 profile runs `claude` on start. Set `iterm_profile` to a plain profile |

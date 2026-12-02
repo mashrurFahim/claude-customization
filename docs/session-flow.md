@@ -53,8 +53,8 @@ flowchart TD
 
 ## Install
 ```
-/plugin marketplace add mashrurFahim/claude-customization
-/plugin install session-flow@claude-customization
+/plugin marketplace add mashrurFahim/customize-claude
+/plugin install session-flow@customize-claude
 ```
 The plugin brings the skill, the Stop hook, the band and the job tree pane. To install the skill by hand instead, see the [plugin README](../plugins/session-flow/README.md#by-hand-skill-only).
 

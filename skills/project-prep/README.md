@@ -68,7 +68,7 @@ flowchart TD
 - "build Phase 1", "continue building", "build everything", "build Phase 2 on lean with subagents"
 
 ## Configuration
-Optional **Skill setup** section in `~/.claude/CLAUDE.md`, covering projects folders, subagents-only folders, the Playwright Python and the design systems folder. See the [README](../README.md#configuration-optional).
+Optional **Skill setup** section in `~/.claude/CLAUDE.md`, covering projects folders, subagents-only folders, the Playwright Python and the design systems folder. See the [README](../../README.md#configuration-optional).
 
 ## Dependencies
 - `session-flow`: notes and the order of sessions

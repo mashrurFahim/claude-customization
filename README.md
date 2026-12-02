@@ -4,12 +4,26 @@ Six [Claude Code](https://code.claude.com/docs) skills that work alone or togeth
 
 | Skill | What it does | Use it when you say… |
 |---|---|---|
-| [project-prep](docs/project-prep.md) | Creates or tidies a project, asks you a few key questions, writes a spec-based plan for agents, creates a build team (architect, builder, designer, tester), then builds it phase by phase | "help me create a project", "build Phase 1" |
-| [objective-sessions](docs/objective-sessions.md) | Only when you ask for parallel sessions. Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each sub task, with its related units as a checklist, in one grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
-| [ui-pipeline](docs/ui-pipeline.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
-| [session-flow](docs/session-flow.md) | Runs every job in one fixed order: one session per step, steps one at a time, a parent waits for its subtasks, a handoff at the token limit, finished chats retired, and every result rolled up into one note per job. A plugin, for the terminal and the desktop app | "start a new job", "split this up", "wrap up" |
-| [session-closeout](docs/session-closeout.md) | Only when you name it (session-flow is the default). A minimal closeout: a handoff note and a session board entry, or only a farewell note for a one-off | "close out this session", "wrap up" |
-| [session-sort](docs/session-sort.md) | Keeps one job per chat, each in the right place: moves a chat to the project it belongs to (a project, the projects folder for setup across all of them, or Common for one-off questions) so `claude --resume` there finds it, and starts a new ask that is a different job in its own chat | "this chat is in the wrong project", "sort my chats", "should this be a new session?" |
+| [project-prep](skills/project-prep/README.md) | Creates or tidies a project, asks you a few key questions, writes a spec-based plan for agents, creates a build team (architect, builder, designer, tester), then builds it phase by phase | "help me create a project", "build Phase 1" |
+| [objective-sessions](skills/objective-sessions/README.md) | Only when you ask for parallel sessions. Splits one objective into a main task, sub tasks and hidden unit tasks, then runs each sub task, with its related units as a checklist, in one grouped session (or subagent), in parallel or in order, collecting all its questions for you in one inbox | "break this down and run it as sessions" |
+| [ui-pipeline](skills/ui-pipeline/README.md) | Builds or redesigns an app's interface in one ordered, low-token run, from brief to design system to browser-checked pages | "build me an app", "redesign this UI" |
+| [session-flow](plugins/session-flow/skills/session-flow/README.md) | Runs every job in one fixed order: one session per step, steps one at a time, a parent waits for its subtasks, a handoff at the token limit, finished chats retired, and every result rolled up into one note per job. A plugin, for the terminal and the desktop app | "start a new job", "split this up", "wrap up" |
+| [session-closeout](skills/session-closeout/README.md) | Only when you name it (session-flow is the default). A minimal closeout: a handoff note and a session board entry, or only a farewell note for a one-off | "close out this session", "wrap up" |
+| [session-sort](skills/session-sort/README.md) | Keeps one job per chat, each in the right place: moves a chat to the project it belongs to (a project, the projects folder for setup across all of them, or Common for one-off questions) so `claude --resume` there finds it, and starts a new ask that is a different job in its own chat | "this chat is in the wrong project", "sort my chats", "should this be a new session?" |
+
+## Folder layout
+
+Everything here is one of three kinds of Claude customization, and each custom thing gets its own folder:
+
+```
+customize-claude/
+├── .claude-plugin/marketplace.json   the marketplace: lists the plugins
+├── skills/        one folder per standalone skill (SKILL.md, scripts, README.md, diagram.mmd)
+├── plugins/       one folder per plugin; hooks, mods (bands, panes), commands and subagents live inside it
+└── connectors/    one folder per custom connector (MCP server)
+```
+
+A hook, mod, slash command or subagent is never a top-level folder: it ships inside the plugin it belongs to. `skills/session-flow` is a link to the skill inside the session-flow plugin, so it can still be copied by hand.
 
 ## How they fit together
 
@@ -40,7 +54,7 @@ flowchart LR
 /plugin install session-flow@customize-claude
 ```
 
-The older [session-flow-buttons](mods/session-flow-buttons/README.md) mod is replaced by it; uninstall that one if you have it.
+The older `session-flow-buttons` mod was folded into this plugin and removed from the marketplace. If you still have it, run `/plugin uninstall session-flow-buttons@customize-claude`.
 
 ## Install
 
@@ -86,20 +100,20 @@ The skills work with no configuration. (session-flow has its own settings, in `~
   ```
   A missing stage skill is skipped and reported, not fatal.
 - **session-flow** needs `python3` (3.8+). New chats open in iTerm2, Terminal.app or tmux, or as printed commands; in the desktop app, the band's buttons do the steps. macOS fully; Linux and WSL with tmux or printed commands; native Windows untested. See [its README](plugins/session-flow/README.md).
-- **session-sort** moves the current chat when it ends, through a `SessionEnd` hook in `settings.json` (see [its doc](docs/session-sort.md)); without the hook, queued moves wait for the next `move-chat.sh run`. Needs `bash`; macOS or Linux.
+- **session-sort** moves the current chat when it ends, through a `SessionEnd` hook in `settings.json` (see [its doc](skills/session-sort/README.md)); without the hook, queued moves wait for the next `move-chat.sh run`. Needs `bash`; macOS or Linux.
 - **project-prep** works best with Claude Code's built-in `code-review` and `security-review` skills, and the `claude-api` skill for Claude API or Managed Agents projects.
 
 ## Docs
 
-- [project-prep](docs/project-prep.md)
-- [objective-sessions](docs/objective-sessions.md)
-- [ui-pipeline](docs/ui-pipeline.md)
-- [session-flow](docs/session-flow.md) and its [plugin README](plugins/session-flow/README.md)
-- [session-closeout](docs/session-closeout.md)
-- [session-sort](docs/session-sort.md)
-- [Review: project-agnostic check and edge cases](docs/review.md)
+- [project-prep](skills/project-prep/README.md)
+- [objective-sessions](skills/objective-sessions/README.md)
+- [ui-pipeline](skills/ui-pipeline/README.md)
+- [session-flow](plugins/session-flow/skills/session-flow/README.md) and its [plugin README](plugins/session-flow/README.md)
+- [session-closeout](skills/session-closeout/README.md)
+- [session-sort](skills/session-sort/README.md)
+- [Review: project-agnostic check and edge cases](skills/REVIEW.md)
 
-Diagram sources (Mermaid) are in [docs/diagrams/](docs/diagrams/). GitHub renders them inline.
+Each skill's Mermaid diagram source sits in its folder as `diagram.mmd`; the overview is [overview.mmd](overview.mmd). GitHub renders them inline.
 
 ## Status
 

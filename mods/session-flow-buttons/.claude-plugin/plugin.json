@@ -1,9 +1,0 @@
-{
-  "name": "session-flow-buttons",
-  "version": "0.1.1",
-  "description": "Replaced by the session-flow plugin, which has this band plus the skill and Stop hook. Old buttons band for the session-flow skill, kept for existing installs",
-  "author": {
-    "name": "mashrurFahim"
-  },
-  "types": "./types/index.d.ts"
-}

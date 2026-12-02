@@ -16,6 +16,12 @@ import type { FlowCtx } from './shared'
 //   (flow.py checks again). Terminal: `flow.py start --terminal` opens a tab. Desktop:
 //   claude://code/new?folder=&q= with the first message filled in.
 // - Open note: the NOTE.md in its default app.
+// Each feature has its own section, '<feature> · YYYY-MM-DD' (its start date), with the mother
+// session and its subtasks nested below; a standalone fix or improvement is listed under the
+// project with no section. Rows carry the Git-style prefix (feat:, fix:, improve:). Finished
+// sections stay until the user presses Remove section on the section header: that runs
+// `flow.py hide`, which only hides it from the pane (notes and chats are kept); the
+// "N removed" row lists them again with Show section again (`flow.py unhide`).
 // The install question "Job tree pane" (option tree_pane): auto opens the pane by itself when
 // this chat is part of a job, manual only with /flow-tree, off never.
 
@@ -32,7 +38,14 @@ const BAD = '#dc2626'
 const treeAtom = atom({ plugin: 'session-flow', key: 'tree' } as const, null as FlowTree | null)
 const selAtom = atom({ plugin: 'session-flow', key: 'sel' } as const, '')
 const saidAtom = atom({ plugin: 'session-flow', key: 'said' } as const, '')
-const doneOpenAtom = atom({ plugin: 'session-flow', key: 'doneOpen' } as const, false)
+const hiddenOpenAtom = atom({ plugin: 'session-flow', key: 'hiddenOpen' } as const, false)
+
+/** Git-style prefix per task type. */
+const PREFIX: Record<string, string> = { feature: 'feat', fix: 'fix', improve: 'improve' }
+export const prefixed = (n: Pick<FlowNode, 'type' | 'name'>) => (PREFIX[n.type] ? `${PREFIX[n.type]}: ${n.name}` : n.name)
+/** A job gets its own section unless it is a standalone fix or improvement. */
+export const isSection = (n: FlowNode) => n.type !== 'fix' && n.type !== 'improve'
+export const sectionTitle = (n: FlowNode) => (n.started ? `${n.name} · ${n.started}` : n.name)
 
 const VERDICTS = new Set<FlowVerdict>(['running', 'waiting', 'token-limit', 'handover', 'finished', 'deleted', 'pending'])
 
@@ -75,6 +88,9 @@ function nodeOf(raw: unknown): FlowNode {
   return {
     label: str(o.label),
     name: str(o.name) || 'Untitled',
+    type: str(o.type),
+    started: str(o.started),
+    hidden: o.hidden === true,
     note: str(o.note),
     folder: str(o.folder),
     status: str(o.status),
@@ -118,8 +134,15 @@ function allNodes(tree: FlowTree | null): FlowNode[] {
   return out
 }
 
-function selected(tree: FlowTree | null, sel: string): { node: FlowNode; session: FlowSession | undefined; own: boolean } | null {
+function selected(
+  tree: FlowTree | null,
+  sel: string,
+): { node: FlowNode; session: FlowSession | undefined; own: boolean; section: boolean } | null {
   if (!sel) return null
+  if (sel.startsWith('§')) {
+    const root = (tree?.projects ?? []).flatMap(p => p.jobs).find(j => j.note === sel.slice(1))
+    return root ? { node: root, session: undefined, own: false, section: true } : null
+  }
   const cut = sel.lastIndexOf('|')
   const note = sel.slice(0, cut)
   const id = sel.slice(cut + 1)
@@ -127,7 +150,7 @@ function selected(tree: FlowTree | null, sel: string): { node: FlowNode; session
   if (!node) return null
   const cur = node.sessions[node.sessions.length - 1]
   const session = id === '@' ? cur : node.sessions.find(s => s.id === id)
-  return { node, session, own: !!session && session.id === cur?.id }
+  return { node, session, own: !!session && session.id === cur?.id, section: false }
 }
 
 /** A chat that is still there to go to; finished, deleted and handed-over ones are retired. */
@@ -246,8 +269,29 @@ async function closeBox($: EngineInterface) {
   await update($, selAtom, () => '')
 }
 
-async function toggleDone($: EngineInterface) {
-  await update($, doneOpenAtom, cur => !cur)
+async function toggleHidden($: EngineInterface) {
+  await update($, hiddenOpenAtom, cur => !cur)
+}
+
+/** Remove section (hide) or Show section again (unhide): only the pane changes. */
+async function setHidden($: EngineInterface, hide: boolean) {
+  const pick = selected(await read($, treeAtom), await read($, selAtom))
+  // A section header, or a standalone fix or improvement's own row (a job's root).
+  if (!pick || (!pick.section && pick.node.label !== '')) return
+  const r = await flow($, ctx, [hide ? 'hide' : 'unhide', pick.node.note])
+  if (r.exitCode !== 0) {
+    await say($, `Could not ${hide ? 'remove' : 'show'} it: ${clip(lastLines(r.stderr) || 'no answer')}`)
+    return
+  }
+  // Flip it in the tree right away, so the pane does not wait for the next read.
+  await update($, treeAtom, cur =>
+    cur
+      ? { ...cur, projects: cur.projects.map(p => ({ ...p, jobs: p.jobs.map(j => (j.note === pick.node.note ? { ...j, hidden: hide } : j)) })) }
+      : cur,
+  )
+  if (hide) await update($, selAtom, () => '')
+  await say($, hide ? '' : 'Shown again.')
+  await readTree($, true)
 }
 
 /** Called from the plugin's one session.start hook (register.tsx). */
@@ -286,11 +330,19 @@ export const registerPane = (on: Parameters<Register>[0]) => {
     await closeBox($)
     return { element: e.element }
   })
-  on('ui.press', { plugin: 'session-flow', element: 'tree-done' }, async ($, e) => {
-    await toggleDone($)
+  on('ui.press', { plugin: 'session-flow', element: 'tree-hidden' }, async ($, e) => {
+    await toggleHidden($)
     return { element: e.element }
   })
-  // A tree row: tr:<note>|<session or @> selects it; pressing it again clears it.
+  on('ui.press', { plugin: 'session-flow', element: 'tree-hide' }, async ($, e) => {
+    void setHidden($, true).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  on('ui.press', { plugin: 'session-flow', element: 'tree-unhide' }, async ($, e) => {
+    void setHidden($, false).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  // A tree row: tr:<note>|<session or @> (or tr:§<note>, a section) selects it; again clears it.
   on('ui.press', { plugin: 'session-flow' }, async ($, e, next) => {
     if (!e.element.startsWith('tr:')) return next(e)
     const sel = e.element.slice(3)
@@ -307,7 +359,7 @@ export const registerPane = (on: Parameters<Register>[0]) => {
     const tree = await read($, treeAtom)
     const sel = await read($, selAtom)
     const said = await read($, saidAtom)
-    const doneOpen = await read($, doneOpenAtom)
+    const hiddenOpen = await read($, hiddenOpenAtom)
     const me = ctx.sid
 
     const LOOK: Record<FlowVerdict, { glyph: string; color?: string; struck?: boolean }> = {
@@ -367,8 +419,7 @@ export const registerPane = (on: Parameters<Register>[0]) => {
     const nameText = (n: FlowNode, v: FlowVerdict) => (
       <Text>
         <Text color={LOOK[v].color} dimColor={!LOOK[v].color}>{`${LOOK[v].glyph} `}</Text>
-        {n.label ? <Text dimColor>{`${n.label} `}</Text> : null}
-        <Text dimColor={LOOK[v].struck || v === 'pending'} strikethrough={LOOK[v].struck}>{n.name}</Text>
+        <Text dimColor={LOOK[v].struck || v === 'pending'} strikethrough={LOOK[v].struck}>{prefixed(n)}</Text>
       </Text>
     )
     // A note with more than one chat lists them, oldest first: the handed-over ones struck.
@@ -396,50 +447,56 @@ export const registerPane = (on: Parameters<Register>[0]) => {
       chain(n, `${below}${n.children.length ? '│ ' : '  '}`)
       n.children.forEach((c, i) => child(c, below, i === n.children.length - 1))
     }
-    const job = (n: FlowNode) => {
+    // A job's own row: the mother session of a feature (under its section) or a standalone
+    // fix or improvement (straight under the project). Its subtasks nest below it.
+    const top = (n: FlowNode, guide: string) => {
+      rows.push(treeRow(`${n.note}|@`, guide, nameText(n, n.verdict), n.sessions.length > 1 ? null : mark(n.verdict, n, isMine(n))))
+      chain(n, `${guide}${n.children.length ? '│ ' : '  '}`)
+      n.children.forEach((c, i) => child(c, guide, i === n.children.length - 1))
+    }
+    const progress = (n: FlowNode) => <Text color={n.done === n.total ? GOOD : ACCENT}>{bar(n.done, n.total)}</Text>
+    const section = (n: FlowNode) => {
+      const isSel = sel === `§${n.note}`
       const look = LOOK[n.verdict]
       rows.push(
-        treeRow(
-          `${n.note}|@`,
-          '',
-          <Text>
-            <Text color={look.color} dimColor={!look.color}>{'◆ '}</Text>
-            <Text bold dimColor={look.struck} strikethrough={look.struck}>{n.name}</Text>
-          </Text>,
-          <Text color={n.done === n.total ? GOOD : ACCENT}>{bar(n.done, n.total)}</Text>,
+        row(
+          `h:${n.note}`,
+          <Button key={`tr:§${n.note}`} plain onPress={() => undefined}>
+            <Text wrap="truncate-end" bold>
+              {isSel ? <Text color={ACCENT}>{'› '}</Text> : null}
+              <Text color={look.color} dimColor={!look.color || n.hidden}>{'◆ '}</Text>
+              <Text dimColor={n.hidden}>{sectionTitle(n)}</Text>
+            </Text>
+          </Button>,
+          progress(n),
         ),
       )
-      const g = n.children.length ? '│ ' : '  '
-      if (n.sessions.length > 1) chain(n, g)
-      else
-        rows.push(
-          row(
-            `s:${n.note}`,
-            <Text wrap="truncate-end">
-              <Text dimColor>{g}</Text>
-              <Text color={look.color} dimColor={!look.color}>{look.glyph}</Text>
-            </Text>,
-            mark(n.verdict, n, isMine(n)),
-          ),
-        )
-      n.children.forEach((c, i) => child(c, '', i === n.children.length - 1))
+      top(n, '  ')
+    }
+    const job = (n: FlowNode) => {
+      if (isSection(n)) return section(n)
+      top(n, '')
     }
 
     for (const p of tree?.projects ?? []) {
       if (!p.jobs.length) continue
       rows.push(<Text key={`p:${p.path}`} dimColor wrap="truncate-end">{`${p.name} ${'─'.repeat(Math.max(2, inner - p.name.length - 1))}`}</Text>)
-      const open = p.jobs.filter(j => j.verdict !== 'finished')
-      const done = p.jobs.filter(j => j.verdict === 'finished')
-      open.forEach(job)
-      if (done.length) {
+      const shown = p.jobs.filter(j => !j.hidden)
+      const hidden = p.jobs.filter(j => j.hidden)
+      // Open work first, then finished sections (they stay until removed); standalone
+      // fixes and improvements after the sections.
+      const order = (j: FlowNode) => (isSection(j) ? 0 : 2) + (j.verdict === 'finished' ? 1 : 0)
+      ;[...shown].sort((a, b) => order(a) - order(b)).forEach(job)
+      if (hidden.length) {
         rows.push(
-          <Box key={`d:${p.path}`} width={inner} height={1}>
-            <Button key="tree-done" plain dimColor onPress={() => undefined}>
-              {`${doneOpen ? '▾' : '▸'} ${plural(done.length, 'finished job')}`}
+          <Box key={`x:${p.path}`} width={inner} height={1}>
+            <Button key="tree-hidden" plain dimColor onPress={() => undefined}>
+              <Text dimColor>{`${hiddenOpen ? '▾' : '▸'} ${hidden.length} removed from the pane`}</Text>
             </Button>
           </Box>,
         )
-        if (doneOpen) done.forEach(job)
+        // Listed with a header each, so every one can be shown again.
+        if (hiddenOpen) hidden.forEach(section)
       }
     }
 
@@ -453,13 +510,23 @@ export const registerPane = (on: Parameters<Register>[0]) => {
         <Box key="box" flexDirection="column" borderStyle="round" borderColor={ACCENT} paddingX={1} width={inner} flexShrink={0}>
           <Box flexDirection="row" justifyContent="space-between" width={inner - 4}>
             <Text bold wrap="truncate-end">
-              {`${pick.node.label ? `${pick.node.label} ` : ''}${pick.node.name}`}
+              {pick.section ? sectionTitle(pick.node) : `${pick.node.label ? `${pick.node.label} ` : ''}${prefixed(pick.node)}`}
               {s ? <Text dimColor>{`  ${s.id.slice(0, 8)}`}</Text> : null}
             </Text>
             <Button key="tree-close" plain dimColor onPress={() => undefined}>✕</Button>
           </Box>
           <Box flexDirection="row" gap={2} width={inner - 4}>
-            {canGo ? (
+            {pick.section ? (
+              pick.node.hidden ? (
+                <Button key="tree-unhide" plain onPress={() => undefined}>
+                  <Text color={INFO}>Show section again ›</Text>
+                </Button>
+              ) : (
+                <Button key="tree-hide" plain onPress={() => undefined}>
+                  <Text color={INFO}>Remove section ›</Text>
+                </Button>
+              )
+            ) : canGo ? (
               <Button key="tree-go" plain onPress={() => undefined}>
                 <Text color={INFO}>Go to chat ›</Text>
               </Button>
@@ -470,10 +537,18 @@ export const registerPane = (on: Parameters<Register>[0]) => {
             ) : (
               <Text dimColor>{mine ? 'This chat' : s ? 'Chat retired' : 'Not its turn yet'}</Text>
             )}
+            {!pick.section && pick.node.label === '' && !isSection(pick.node) && !pick.node.hidden ? (
+              <Button key="tree-hide" plain onPress={() => undefined}>
+                <Text color={INFO}>Remove from pane ›</Text>
+              </Button>
+            ) : null}
             <Button key="tree-note" plain onPress={() => undefined}>
               <Text color={INFO}>Open note ›</Text>
             </Button>
           </Box>
+          {pick.section && !pick.node.hidden ? (
+            <Text dimColor wrap="truncate-end">Hides it here only; notes and chats are kept.</Text>
+          ) : null}
           {said ? wrapLines(said, inner - 4).map((line, j) => <Text key={`said${j}`} dimColor wrap="truncate-end">{line}</Text>) : null}
         </Box>,
       )

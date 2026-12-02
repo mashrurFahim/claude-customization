@@ -22,6 +22,12 @@ export type FlowNode = {
   /** '' for a job's root, '1', '1.2' for subtasks. */
   label: string
   name: string
+  /** feature | fix | improve; a note with none takes its parent's ('' for an old job). */
+  type: string
+  /** YYYY-MM-DD the note was made ('' when unknown). */
+  started: string
+  /** A job's root only: its section is removed from the pane (`flow.py hide`). */
+  hidden: boolean
   /** Absolute path of its NOTE.md. */
   note: string
   folder: string
@@ -49,12 +55,13 @@ declare module 'claude-code' {
       steps: FlowStep[]
       /** The job tree pane: the last good `flow.py tree --json`; null before the first. */
       tree: FlowTree | null
-      /** The selected row: "<note path>|<session id>", or "<note path>|@" for the note's own row. */
+      /** The selected row: "<note path>|<session id>", "<note path>|@" for the note's own row,
+       *  or "§<note path>" for a feature's section header. */
       sel: string
       /** A line in the action box: what the last press did. */
       said: string
-      /** True while finished jobs are unfolded. */
-      doneOpen: boolean
+      /** True while sections removed from the pane are listed again (to show them back). */
+      hiddenOpen: boolean
     }
   }
 }

@@ -173,7 +173,20 @@ PY2
 [ "$(tq 'jobs["Other job"]["verdict"], jobs["Other job"]["waitingOn"]')" = "('waiting', 0)" ] && ok "tree: waiting verdict" || bad "tree: waiting verdict"
 [ "$(tq '[s["verdict"] for s in jobs["Folder limit"]["sessions"]]')" = "['handover', 'token-limit']" ] && ok "tree: handover chain then token-limit" || bad "tree: handover chain then token-limit: $(tq 'jobs["Folder limit"]["sessions"]')"
 [ "$(tq 'jobs["Deleted job"]["verdict"]')" = deleted ] && ok "tree: deleted (chat in trash, not done)" || bad "tree: deleted"
+[ "$(tq 'jobs["Fix login bug"]["type"], jobs["Fix login bug"]["children"][0]["type"], jobs["Other job"]["type"]')" = "('fix', 'fix', 'feature')" ] && ok "tree: type, children take the root's" || bad "tree: type: $(tq 'jobs["Fix login bug"]["type"], jobs["Fix login bug"]["children"][0]["type"]')"
+[ "$(tq 'len(jobs["Other job"]["started"]), jobs["Other job"]["started"][4]')" = "(10, '-')" ] && ok "tree: started date (YYYY-MM-DD)" || bad "tree: started: $(tq 'jobs["Other job"]["started"]')"
 [ "$(tq '"broken" in str(d)')" = False ] && ok "tree: bad note skipped" || bad "tree: bad note skipped"
+# hide / unhide: the pane's Remove section changes only the pane; the notes stay.
+[ "$(tq 'jobs["Other job"]["hidden"]')" = False ] && ok "tree: jobs shown by default" || bad "tree: hidden default"
+$FLOW hide "$B" | grep -q "^HIDDEN: " && ok "hide: prints HIDDEN" || bad "hide: prints HIDDEN"
+$FLOW hide "$B" >/dev/null
+$FLOW tree --json "$T/*/.session-flow-note" > "$J"
+[ "$(tq 'jobs["Other job"]["hidden"], jobs["Fix login bug"]["hidden"]')" = "(True, False)" ] && ok "hide: only that job is hidden" || bad "hide: $(tq 'jobs["Other job"]["hidden"]')"
+[ -f "$B" ] && [ "$(python3 -c "import json;print(json.load(open('$T/proj/.session-flow-note/.hidden')))")" = "['$(basename "$(dirname "$B")")']" ] && ok "hide: note kept, listed once in .hidden" || bad "hide: .hidden file"
+$FLOW hide "$(dirname "$A")/1-$(ls "$(dirname "$A")" | grep '^1-' | head -1 | cut -d- -f2-)/NOTE.md" >/dev/null 2>&1 && bad "hide: a subtask is refused" || ok "hide: a subtask is refused"
+$FLOW unhide "$B" | grep -q "^SHOWN: " && ok "unhide: prints SHOWN" || bad "unhide: prints SHOWN"
+$FLOW tree --json "$T/*/.session-flow-note" > "$J"
+[ "$(tq 'jobs["Other job"]["hidden"]')" = False ] && ok "unhide: shown again" || bad "unhide: shown again"
 E=$(CLAUDE_CODE_SESSION_ID=eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee $FLOW new "$T/p2" "Live job" --type feature)
 $FLOW tree --json "$T/p2/.session-flow-note" > "$J"
 [ "$(tq 'jobs["Live job"]["verdict"]')" = running ] && ok "tree: running verdict" || bad "tree: running verdict"

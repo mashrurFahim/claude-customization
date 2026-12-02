@@ -139,6 +139,8 @@ Without the plugin (skill by hand), do the printed step yourself.
 - **Start chat**: only on the next subtask of a waiting job, when no other subtask is running. Opens it in a new tab, or a new desktop chat with its first message filled in.
 - **Open note**.
 
+Each feature has its own section, named `<feature> · YYYY-MM-DD` (the day it started), with its mother session (`feat: <feature>`) and its subtasks, fixes and improvements nested below. A fix or improvement that belongs to no feature is listed under the project with no section. Every row shows its prefix (`feat:`, `fix:`, `improve:`). Finished sections stay. Press a section's header for **Remove section** (on a standalone fix or improvement: **Remove from pane**): it only hides it from the pane, and its notes and chats are kept. The **N removed from the pane** row lists them again, each with **Show section again**. (`flow hide <job note>` / `flow unhide <job note>` do the same from a terminal; the list is `.session-flow-note/.hidden`.)
+
 The **Job tree pane** setting: `auto` opens it by itself when the chat is part of a job, `manual` only with `/flow-tree`, `off` never.
 
 ## Settings

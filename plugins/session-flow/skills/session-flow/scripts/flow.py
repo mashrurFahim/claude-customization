@@ -44,6 +44,9 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         Print every job under the roots (.session-flow-note folders, globs allowed) as JSON,
         with a verdict per note and per session. With no roots: config "roots", else the
         current folder's project. --cwd <dir> shows only the project <dir> belongs to.
+  flow.py hide <job note> | unhide <job note>
+        Remove a job's section from the job tree pane, or show it again. Only the pane
+        changes: the notes and chats are kept (the list is .session-flow-note/.hidden).
   flow.py index <project-root>
         Rewrite .session-flow-note/INDEX.md.
   flow.py config [<key> [<value> | --unset]]
@@ -2156,10 +2159,12 @@ def trashed_ids():
     return out
 
 
-def tree_node(d, label, trash):
+def tree_node(d, label, trash, parent_type=""):
     meta = read_meta(os.path.join(d, "NOTE.md"))
     if meta is None:
         return None
+    # A note with no type of its own (made before types, or by hand) takes its parent's.
+    ttype = task_type(meta.get("type", "")) or parent_type
     kids = []
     try:
         entries = sorted((int(e.name.split("-", 1)[0]), e.name) for e in os.scandir(d)
@@ -2167,7 +2172,7 @@ def tree_node(d, label, trash):
     except OSError:
         entries = []
     for num, name in entries:
-        k = tree_node(os.path.join(d, name), f"{label}.{num}" if label else str(num), trash)
+        k = tree_node(os.path.join(d, name), f"{label}.{num}" if label else str(num), trash, ttype)
         if k:
             kids.append(k)
     status, sid = meta.get("status", ""), meta.get("session", "")
@@ -2196,6 +2201,7 @@ def tree_node(d, label, trash):
         nxt["startable"] = True
     return {
         "label": label, "name": meta.get("job", "") or os.path.basename(d),
+        "type": ttype, "started": (meta.get("started", "") or "")[:10],
         "note": os.path.join(d, "NOTE.md"), "folder": meta.get("folder", ""),
         "status": status, "verdict": verdict,
         "waitingOn": sum(1 for k in kids if k["status"] != "done"),
@@ -2250,17 +2256,51 @@ def build_tree(roots, labels=None):
                 names = sorted(e.name for e in os.scandir(base) if e.is_dir())
             except OSError:
                 continue
+            hidden = hidden_jobs(base)
             for name in names:
                 try:
                     node = tree_node(os.path.join(base, name), "", trash)
                 except Exception:
                     node = None
                 if node:
+                    node["hidden"] = name in hidden
                     jobs.append(node)
             proj = os.path.dirname(base)
             name = (labels or {}).get(proj) or os.path.basename(proj)
             projects.append({"name": name, "path": proj, "jobs": jobs})
     return {"generatedAt": dt.datetime.now().isoformat(timespec="seconds"), "projects": projects}
+
+
+HIDDEN_FILE = ".hidden"
+
+
+def hidden_jobs(base):
+    """Job folder names hidden from the pane in one .session-flow-note folder."""
+    try:
+        with open(os.path.join(base, HIDDEN_FILE)) as f:
+            v = json.load(f)
+        return {x for x in v if isinstance(x, str)} if isinstance(v, list) else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def cmd_hide(args, hide=True):
+    """hide/unhide <job note>: the pane's Remove section, and showing it again."""
+    if not args:
+        die(f"usage: {'hide' if hide else 'unhide'} <job note>", 64)
+    note = os.path.abspath(expand(args[0]))
+    job = os.path.dirname(note) if note.endswith("NOTE.md") else note
+    base = os.path.dirname(job)
+    if os.path.basename(base) not in (NOTES_DIR, OLD_NOTES_DIR) or not os.path.isfile(os.path.join(job, "NOTE.md")):
+        die(f"not a job's root note: {args[0]}", 2)
+    name = os.path.basename(job)
+    with notes_lock(base):
+        cur = hidden_jobs(base)
+        new = (cur | {name}) if hide else (cur - {name})
+        if new != cur:
+            write_atomic(os.path.join(base, HIDDEN_FILE), json.dumps(sorted(new), indent=1) + "\n")
+    log(f"{'hide' if hide else 'unhide'} {job}")
+    print(f"{'HIDDEN' if hide else 'SHOWN'}: {name} (notes and chats are kept)")
 
 
 def cmd_tree(args):
@@ -2289,7 +2329,8 @@ COMMANDS = {
     "new": cmd_new, "claim": cmd_claim, "add": cmd_add, "split": cmd_split,
     "finish": cmd_finish, "relay": cmd_relay, "retire": cmd_retire, "goto": cmd_goto,
     "open-step": cmd_open_step, "start": cmd_start,
-    "status": cmd_status, "tree": cmd_tree, "config": cmd_config,
+    "status": cmd_status, "tree": cmd_tree,
+    "hide": cmd_hide, "unhide": lambda a: cmd_hide(a, hide=False), "config": cmd_config,
     "apply-userconfig": cmd_apply_userconfig, "doctor": cmd_doctor,
     "index": lambda a: write_index(os.path.abspath(a[0] if a else os.getcwd())),
     "hook-stop": lambda a: safe_hook(),

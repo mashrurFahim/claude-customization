@@ -9,6 +9,10 @@ import { registerPane, startPane } from './pane'
 // The session-flow band. flow.py leaves a step it could not do by itself in
 // <config dir>/session-flow/pending/<this session id>.json: start the next session,
 // wake the parent, or delete this finished chat. The band turns each into a button.
+// - A sidebar step (desktop app only): a plugin can't make sidebar sections or nest chats,
+//   so flow.py leaves the one manual step ("Make a sidebar section ... and move this chat
+//   into it", or "nest this chat under ...") and the band shows it with Copy name and Done.
+//   The band never writes the desktop app's own storage.
 // - A wake is tried at once through $.session.send; the button is there if that fails.
 // - In a terminal, Start and Wake run `flow.py open-step <id>`, so the openers (iTerm2,
 //   Terminal.app, tmux, print) live in flow.py alone.
@@ -158,9 +162,9 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const open = (await read($, steps)).filter(s => !s.done)
-    if (e.props.hasSurvey || open.length === 0) return next(e)
     surface = e.surface
+    const open = (await read($, steps)).filter(s => !s.done && (s.kind !== 'sidebar' || e.surface !== 'terminal'))
+    if (e.props.hasSurvey || open.length === 0) return next(e)
     const rest = await next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
 
@@ -170,7 +174,9 @@ export const register: Register = (on, options) => {
           ? `Next step ready: ${s.title}`
           : s.kind === 'wake'
             ? `All subtasks done. Wake the parent: ${s.title}`
-            : 'This step is finished and its result is saved in its note. You can delete this chat now.'
+            : s.kind === 'sidebar'
+              ? `Sidebar: ${s.text ?? ''}`
+              : 'This step is finished and its result is saved in its note. You can delete this chat now.'
       return (
         <Box key={s.id} flexDirection="column">
           <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1}>
@@ -185,7 +191,16 @@ export const register: Register = (on, options) => {
               {s.kind === 'wake' ? (
                 <Button key={`${s.id}-go`} label="Wake parent" variant="primary" onPress={() => wake($, s, false)} />
               ) : null}
-              {s.kind !== 'delete' && s.prompt ? (
+              {s.kind === 'sidebar' && s.name ? (
+                <Button
+                  key={`${s.id}-name`}
+                  label="Copy name"
+                  onPress={async () => {
+                    $.ui.toast((await copy($, s.name ?? '')) ? `Copied "${s.name}".` : 'Copy failed.')
+                  }}
+                />
+              ) : null}
+              {s.kind !== 'delete' && s.kind !== 'sidebar' && s.prompt ? (
                 <Button
                   key={`${s.id}-copy`}
                   label="Copy message"
@@ -196,7 +211,7 @@ export const register: Register = (on, options) => {
               ) : null}
               <Button
                 key={`${s.id}-close`}
-                label={s.kind === 'delete' ? 'Done' : 'Dismiss'}
+                label={s.kind === 'delete' || s.kind === 'sidebar' ? 'Done' : 'Dismiss'}
                 role="dismiss"
                 onPress={() => patch($, s.id, { done: true })}
               />

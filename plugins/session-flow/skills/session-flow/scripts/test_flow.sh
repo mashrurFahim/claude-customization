@@ -572,6 +572,24 @@ echo "$out" | grep -q "ROLLED UP" && ! echo "$out" | grep -q "JOB COMPLETE\|DRY 
 QG=$($FLOW add "$Q" "Second typo" --type fix)
 out=$($FLOW start "$QG" --desktop 2>&1); [ $? -eq 3 ] && echo "$out" | grep -q '"name": "fix: Second typo"' && ok "start: a fix under a done note can be started by hand" || bad "start fix done: $out"
 
+# Guided sidebar steps: in the desktop app, claiming a note leaves the one manual sidebar step.
+mkdir -p "$T/side"; SB="$CLAUDE_CONFIG_DIR/session-flow/pending"
+sbstep() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('|'.join(s['text'] for s in d['steps'] if s['kind']=='sidebar'))" "$SB/$1.json" 2>/dev/null; }
+export CLAUDE_CODE_SESSION_ID=60606060-6060-6060-6060-606060606060
+SR=$(FLOW_DRY=0 FLOW_MANUAL=1 $FLOW new "$T/side" "Dark mode" --type feature)
+D=$(sed -n 's/^started: \(..........\).*/\1/p' "$SR")
+[ "$(sbstep 60606060-6060-6060-6060-606060606060)" = "Make a sidebar section \"Dark mode · $D\" and move this chat into it." ] && ok "sidebar: a feature's mother session gets its section step" || bad "sidebar root: $(sbstep 60606060-6060-6060-6060-606060606060)"
+SC=$($FLOW add "$SR" "Toggle")
+export CLAUDE_CODE_SESSION_ID=61616161-6161-6161-6161-616161616161
+FLOW_DRY=0 FLOW_MANUAL=1 $FLOW claim "$SC" >/dev/null; FLOW_DRY=0 FLOW_MANUAL=1 $FLOW claim "$SC" >/dev/null
+[ "$(sbstep 61616161-6161-6161-6161-616161616161)" = "In the sidebar, nest this chat under \"feat: Dark mode\" (in the section \"Dark mode · $D\")." ] && ok "sidebar: a child is nested under its parent, once" || bad "sidebar child: $(sbstep 61616161-6161-6161-6161-616161616161)"
+export CLAUDE_CODE_SESSION_ID=62626262-6262-6262-6262-626262626262
+FLOW_DRY=0 FLOW_MANUAL=1 $FLOW new "$T/side" "Login timeout" --type fix >/dev/null
+[ -z "$(sbstep 62626262-6262-6262-6262-626262626262)" ] && ok "sidebar: a standalone fix has no section step" || bad "sidebar standalone fix"
+export CLAUDE_CODE_SESSION_ID=63636363-6363-6363-6363-636363636363
+SR2=$(FLOW_DRY=0 CLAUDE_CODE_ENTRYPOINT=cli $FLOW new "$T/side" "Terminal job" --type feature)
+[ -z "$(sbstep 63636363-6363-6363-6363-636363636363)" ] && ok "sidebar: no step in a terminal" || bad "sidebar terminal"
+
 HJ="$HERE/../../../hooks/hooks.json"
 if [ -f "$HJ" ]; then
   python3 - "$HJ" <<'PYJ' && ok "plugin: SessionStart and UserPromptSubmit run flow.py hook-title" || bad "plugin: title hooks missing"

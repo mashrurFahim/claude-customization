@@ -127,7 +127,12 @@ The desktop app can't be driven from a script, so flow.py saves each step it can
 
 - **Start next session**: opens a new chat in the right folder, with its first message filled in. Press Return to send it.
 - **Wake parent**: sent to the parent chat right away. A button and **Copy message** show up only if that fails.
-- **Delete reminder**: the desktop app can't delete a chat from a plugin. Delete the finished chat yourself; its result is saved in its note.
+- **Sidebar step**: a plugin can't make sidebar sections or nest chats in the desktop app, so when a chat takes on a note there, the band shows the one step to do by hand, with **Copy name** (the section or parent name) and **Done** (hides it for good):
+  - a feature's mother session: *Make a sidebar section "Dark mode · 2026-12-02" and move this chat into it.*
+  - a subtask, fix or improvement: *In the sidebar, nest this chat under "feat: Dark mode" (in the section "Dark mode · 2026-12-02").*
+  - a fix or improvement that belongs to no feature: no step (it has no section).
+
+  The chat names already carry their prefix, so the sidebar reads well before you do these steps. The plugin never writes the desktop app's own storage. The job tree pane always shows the full layout.
 
 Without the plugin (skill by hand), do the printed step yourself.
 
@@ -223,7 +228,8 @@ Testing without opening chats: `FLOW_DRY=1` prints what would happen; `FLOW_MANU
 ## Limits
 
 - One subtask runs at a time, by design.
-- The desktop app can't open, wake or delete chats by itself: you press the band's buttons (or follow the printed step), and you delete finished desktop chats yourself.
+- The desktop app can't open or wake chats by itself: you press the band's buttons (or follow the printed step).
+- The desktop sidebar's sections and nesting are made by hand (the band says which); the job tree pane shows them for you either way.
 - Linux and WSL need tmux for automatic tabs.
 - Native Windows: printed commands only, untested.
 

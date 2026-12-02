@@ -1,6 +1,6 @@
 # Task types: features, fixes and improvements
 
-Status: design agreed 2026-12-02, build in progress.
+Status: built 2026-12-02 (plugin 1.2.0): all four build steps are done. The desktop sidebar steps are checked by hand in the desktop app.
 
 ## The idea
 

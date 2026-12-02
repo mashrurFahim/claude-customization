@@ -38,12 +38,12 @@ const BAND = {
   },
 } as const
 
-function engine(on: Parameters<TestBody>[1], runs: string[][], openStepExit = 0) {
+function engine(on: Parameters<TestBody>[1], runs: string[][], openStepExit = 0, saved: unknown = STEPS) {
   on('session.id', () => ({ value: SID }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
   on('fs.exists', (_, e) => ({ value: e.path === PENDING }))
   // The pending file as a file: what the band writes is what it reads back.
-  let file = JSON.stringify(STEPS)
+  let file = JSON.stringify(saved)
   on('fs.read', () => ({ value: file }))
   on('fs.write', (_, e) => {
     runs.push(['WRITE', e.path])
@@ -119,4 +119,45 @@ test('a manual step from open-step shows its command and copies the message', as
   const texts = (await again.findAll({ type: 'Text' })).map(t => t.text)
   expect(texts.join(' | ')).toContain('MANUAL STEP for the user: run this (First message copied.)')
   await again.unmount()
+})
+
+const SIDEBAR = {
+  steps: [
+    {
+      kind: 'sidebar',
+      title: 'root Dark mode',
+      name: 'Dark mode · 2026-12-02',
+      text: 'Make a sidebar section "Dark mode · 2026-12-02" and move this chat into it.',
+      note: '/home/u/proj/.session-flow-note/dark-mode/NOTE.md',
+      id: 'sidebar-abc',
+      at: '2026-12-02 12:00',
+    },
+  ],
+}
+
+test('in the desktop app, the band shows the sidebar step; Done dismisses it for good', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, 0, SIDEBAR)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Sidebar: Make a sidebar section "Dark mode · 2026-12-02"/ }))?.text).toBeTruthy()
+  await ui.press({ key: 'sidebar-abc-name' })
+  expect(runs.some(r => r[0] === 'COPY')).toBe(true)
+  await ui.press({ key: 'sidebar-abc-close' })
+  expect(runs.some(r => r[0] === 'WRITE' && r[1] === PENDING)).toBe(true)
+  // Only the pending file is written: never the desktop app's own storage.
+  expect(runs.filter(r => r[0] === 'WRITE').every(r => r[1] === PENDING)).toBe(true)
+  await ui.unmount()
+  const again = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await again.find({ type: 'Text', text: /Sidebar:/ })).toBeFalsy()
+  await again.unmount()
+})
+
+test('in a terminal, the sidebar step is not shown', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, 0, SIDEBAR)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Sidebar:/ })).toBeFalsy()
+  await ui.unmount()
 })

@@ -1,7 +1,11 @@
 export type FlowStep = {
   id: string
-  kind: 'start' | 'wake' | 'delete'
+  kind: 'start' | 'wake' | 'delete' | 'sidebar'
   title: string
+  /** sidebar: the section or parent chat name, for Copy name. */
+  name?: string
+  /** sidebar: the one manual sidebar step, in words. */
+  text?: string
   folder?: string
   prompt?: string
   session?: string

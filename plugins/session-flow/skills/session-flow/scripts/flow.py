@@ -74,6 +74,7 @@ FLOW_DESKTOP_DIR overrides the desktop app's data folder (holding claude-code-se
 """
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -1460,6 +1461,59 @@ def claim(n):
         kw["status"] = "working"
     n.set(**kw)
     n.save()
+    if sid and in_desktop():
+        with contextlib.suppress(Exception):
+            offer_sidebar(n, sid)
+
+
+def in_desktop():
+    """True when this chat runs in the desktop app (FLOW_MANUAL=1 acts as it)."""
+    if os.environ.get("FLOW_MANUAL") == "1":
+        return True
+    ep = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")
+    return bool(ep) and ep != "cli" and not ep.startswith("sdk")
+
+
+def sidebar_step(n):
+    """The one sidebar step for the chat that owns <n> in the desktop app, or None.
+    A plugin can't make sidebar sections or nest chats, so the band asks the user to.
+    A feature's mother session: make the section '<feature> · YYYY-MM-DD' and move in.
+    A child session: nest under its parent's chat (inside the feature's section, if any).
+    A standalone fix or improvement (a root that is not a feature) has no section: None."""
+    parent, root = n.parent(), n.root()
+    section = (f"{root.name} · {(root['started'] or '')[:10]}".rstrip(" ·")
+               if root["type"] == "feature" else "")
+    if parent is None:
+        if not section:
+            return None
+        return {"kind": "sidebar", "title": n.title(), "name": section, "note": n.path,
+                "text": f'Make a sidebar section "{section}" and move this chat into it.'}
+    under_ = parent.session_name()
+    where = f' (in the section "{section}")' if section else ""
+    return {"kind": "sidebar", "title": n.title(), "name": under_, "note": n.path,
+            "text": f'In the sidebar, nest this chat under "{under_}"{where}.'}
+
+
+def offer_sidebar(n, sid):
+    """Leave the sidebar step on this chat's band once (Done dismisses it for good)."""
+    step = sidebar_step(n)
+    if DRY or NO_OFFER or not step:
+        return
+    os.makedirs(PENDING, exist_ok=True)
+    p = pending_file(sid)
+    with file_lock(p + ".lock"):
+        try:
+            with open(p) as f:
+                data = json.load(f)
+            if not isinstance(data.get("steps"), list):
+                raise ValueError
+        except Exception:
+            data = {"steps": []}
+        sid_ = "sidebar-" + hashlib.sha1(n.path.encode()).hexdigest()[:10]
+        if any(isinstance(s, dict) and s.get("id") == sid_ for s in data["steps"]):
+            return
+        data["steps"].append(dict(step, id=sid_, at=now()))
+        write_atomic(p, json.dumps(data, indent=1))
 
 
 def cmd_claim(args):

@@ -9,28 +9,36 @@ const OTHER = '99999999-8888-7777-6666-555555555555'
 const ROOT = '/home/u/proj/.session-flow-note/job/NOTE.md'
 const RUNNING = '/home/u/proj/.session-flow-note/job/1-build/NOTE.md'
 const NEXT = '/home/u/proj/.session-flow-note/job/2-docs/NOTE.md'
+const FIX = '/home/u/proj/.session-flow-note/job/1-build/1-toggle/NOTE.md'
+const SOLO = '/home/u/proj/.session-flow-note/login-timeout/NOTE.md'
 
 const node = (o: Record<string, unknown>) => ({
-  label: '', folder: '/home/u/proj', status: 'pending', verdict: 'pending', waitingOn: 0,
+  label: '', type: 'feature', started: '2026-12-01', hidden: false,
+  folder: '/home/u/proj', status: 'pending', verdict: 'pending', waitingOn: 0,
   sessions: [], done: 0, total: 1, startable: false, children: [], ...o,
 })
 
-// The job waits on its subtasks; 1 runs in another chat; 2 is next.
-const TREE = (firstDone: boolean) => ({
+// The job (a feature) waits on its subtasks; 1 runs in another chat (a fix nested under it);
+// 2 is next. "Login timeout" is a standalone fix, finished. `hidden` lists hidden job notes.
+const TREE = (firstDone: boolean, hidden: Set<string> = new Set()) => ({
   generatedAt: '2026-12-01T12:00:00',
   projects: [{
     name: 'proj',
     path: '/home/u/proj',
     jobs: [node({
-      name: 'The job', note: ROOT, status: 'waiting', verdict: 'waiting', waitingOn: 2, total: 3,
+      name: 'The job', note: ROOT, hidden: hidden.has(ROOT), status: 'waiting', verdict: 'waiting', waitingOn: 2, total: 4,
       done: firstDone ? 1 : 0,
       sessions: [{ id: SID, iterm: '', verdict: 'waiting' }],
       children: [
         node({ label: '1', name: 'Build it', note: RUNNING,
           status: firstDone ? 'done' : 'working', verdict: firstDone ? 'finished' : 'running',
-          done: firstDone ? 1 : 0, sessions: [{ id: OTHER, iterm: 'TAB', verdict: firstDone ? 'finished' : 'running' }] }),
+          done: firstDone ? 1 : 0, sessions: [{ id: OTHER, iterm: 'TAB', verdict: firstDone ? 'finished' : 'running' }],
+          children: [node({ label: '1.1', type: 'fix', name: 'Toggle forgets choice', note: FIX })] }),
         node({ label: '2', name: 'Write docs', note: NEXT, startable: firstDone }),
       ],
+    }), node({
+      name: 'Login timeout', type: 'fix', note: SOLO, hidden: hidden.has(SOLO), status: 'done', verdict: 'finished', done: 1,
+      sessions: [{ id: 'aaaaaaaa-0000-0000-0000-000000000000', iterm: '', verdict: 'finished' }],
     })],
   }],
 })
@@ -56,6 +64,7 @@ const ran = (exitCode: number, stdout = '') => ({
 type Answers = { goto?: [number, string]; start?: [number, string]; firstDone?: boolean }
 
 function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) {
+  const hidden = new Set<string>()
   on('session.id', () => ({ value: SID }))
   on('session.cwd', () => ({ value: '/home/u/proj' }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
@@ -74,7 +83,12 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
   on('process.run', (_, e) => {
     runs.push([...e.argv])
     if (e.argv[1] === '--version') return ran(0, 'Python 3.12.0')
-    if (e.argv.includes('tree')) return ran(0, JSON.stringify(TREE(!!a.firstDone)))
+    if (e.argv.includes('tree')) return ran(0, JSON.stringify(TREE(!!a.firstDone, hidden)))
+    const h = e.argv.indexOf('hide')
+    if (h >= 0) hidden.add(e.argv[h + 1] ?? '')
+    const u = e.argv.indexOf('unhide')
+    if (u >= 0) hidden.delete(e.argv[u + 1] ?? '')
+    if (h >= 0 || u >= 0) return ran(0, h >= 0 ? 'HIDDEN: x (notes and chats are kept)' : 'SHOWN: x')
     if (e.argv.includes('goto')) return ran(...(a.goto ?? [0, `FOCUSED ${OTHER}`]))
     if (e.argv.includes('start')) return ran(...(a.start ?? [0, 'OPENED 2 Write docs in a new iterm tab (x)']))
     return ran(0)
@@ -186,4 +200,89 @@ test('with the pane set to off, flow.py is never asked for the tree', { options:
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
   expect(runs.some(r => r.includes('tree'))).toBe(false)
+})
+
+test('a feature gets a dated section with its mother session; fixes show their prefix', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const all = await texts(ui)
+  expect(all).toContain('The job · 2026-12-01')
+  expect(all).toContain('feat: The job')
+  expect(all).toContain('feat: Build it')
+  expect(all).toContain('fix: Toggle forgets choice')
+  // A standalone fix has no section of its own, and stays listed when finished.
+  expect(all).toContain('fix: Login timeout')
+  expect(all).not.toContain('Login timeout · ')
+  expect(all.indexOf('The job · 2026-12-01')).toBeLessThan(all.indexOf('fix: Login timeout'))
+  await ui.unmount()
+})
+
+test('Remove section hides it from the pane only; it can be shown again', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: `tr:§${ROOT}` })
+  await ui.unmount()
+  const box = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await texts(box)).toContain('notes and chats are kept')
+  await box.press({ key: 'tree-hide' })
+  expect(runs.find(r => r.includes('hide'))?.slice(-2)).toEqual(['hide', ROOT])
+  // No delete of any kind: only flow.py hide ran.
+  expect(runs.some(r => r.includes('retire'))).toBe(false)
+  await box.unmount()
+
+  const gone = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const after = await texts(gone)
+  expect(after).not.toContain('feat: Build it')
+  expect(after).toContain('1 removed from the pane')
+  expect(after).toContain('fix: Login timeout')
+  await gone.press({ key: 'tree-hidden' })
+  await gone.unmount()
+
+  const listed = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await texts(listed)).toContain('The job · 2026-12-01')
+  await listed.press({ key: `tr:§${ROOT}` })
+  await listed.unmount()
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await again.find({ key: 'tree-hide' })).toBeFalsy()
+  await again.press({ key: 'tree-unhide' })
+  expect(runs.find(r => r.includes('unhide'))?.slice(-2)).toEqual(['unhide', ROOT])
+  await again.unmount()
+
+  const back = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const shown = await texts(back)
+  expect(shown).toContain('feat: Build it')
+  expect(shown).not.toContain('removed from the pane')
+  await back.unmount()
+})
+
+test('a standalone fix can be removed from the pane from its own row', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: `tr:${SOLO}|@` })
+  await ui.unmount()
+  const box = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await box.press({ key: 'tree-hide' })
+  expect(runs.find(r => r.includes('hide'))?.slice(-2)).toEqual(['hide', SOLO])
+  await box.unmount()
+  const after = await texts(await $.ui.mount({ ...PANE, surface: 'terminal' }))
+  expect(after).not.toContain('fix: Login timeout')
+  expect(after).toContain('1 removed from the pane')
+})
+
+test('a subtask row offers no Remove section', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: `tr:${RUNNING}|@` })
+  await ui.unmount()
+  const box = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await box.find({ key: 'tree-hide' })).toBeFalsy()
+  await box.unmount()
 })

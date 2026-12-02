@@ -31,7 +31,7 @@ open(p, "w").write(s)
 PY
 }
 
-A=$($FLOW new "$T/proj" "Fix login bug" --task "Find and fix the login bug.")
+A=$($FLOW new "$T/proj" "Fix login bug" --type fix --task "Find and fix the login bug.")
 [ -f "$A" ] && ok "new: root note created" || bad "new: root note created"
 [ "$(st "$A")" = working ] && ok "new: root is working" || bad "new: root is working"
 has "$A" "session: $CLAUDE_CODE_SESSION_ID" "new: root claimed by this session"
@@ -68,7 +68,7 @@ fill "$A11" Result "Logs show a null token."
 fill "$A11" "Gist out" "Token is null after refresh."
 out=$($FLOW finish "$A11")
 echo "$out" | grep -q "DRY open (start): $A12" && ok "A11 finish opens A12" || bad "A11 finish opens A12: $out"
-echo "$out" | grep -q "DRY retire: 33333333" && ok "A11 finish retires its session" || bad "A11 finish retires its session"
+echo "$out" | grep -q "KEPT: " && ! echo "$out" | grep -q "DRY retire" && ok "A11 finish keeps its chat (no retire)" || bad "A11 finish keeps its chat: $out"
 rt() { python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; flow.mode = lambda *a: '$1'; flow.retire('33333333-3333-3333-3333-333333333333', 'TAB', auto_exit=$2)"; }
 rt terminal False | grep -q "Type /exit to close this chat" && ok "terminal finish asks the user to /exit" || bad "terminal finish asks the user to /exit"
 rt manual False | grep -q "You can delete this chat now" && ok "desktop finish asks the user to delete" || bad "desktop finish asks the user to delete"
@@ -109,7 +109,7 @@ grep -A1 "## Done" "$T/proj/.session-flow-note/INDEX.md" | grep -q "Fix login bu
 TR="$T/chat.jsonl"
 echo '{"type":"assistant","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":200000,"cache_creation_input_tokens":60000}}}' > "$TR"
 [ "$($FLOW tokens "$TR")" = 260005 ] && ok "tokens: reads context size" || bad "tokens: reads context size"
-B=$(CLAUDE_CODE_SESSION_ID=66666666-6666-6666-6666-666666666666 $FLOW new "$T/proj" "Other job")
+B=$(CLAUDE_CODE_SESSION_ID=66666666-6666-6666-6666-666666666666 $FLOW new "$T/proj" "Other job" --type feature)
 hook() { echo "{\"session_id\":\"$1\",\"transcript_path\":\"$TR\",\"cwd\":\"$T/proj\",\"stop_hook_active\":false}" | $FLOW hook-stop; }
 hook 66666666-6666-6666-6666-666666666666 | grep -q '"decision": "block"' && ok "hook: blocks at limit" || bad "hook: blocks at limit"
 [ -z "$(hook 66666666-6666-6666-6666-666666666666)" ] && ok "hook: only once per session" || bad "hook: only once per session"
@@ -123,7 +123,7 @@ sub "$B" '^session: 666.*' 'session: 88888888-8888-8888-8888-888888888888'
 sub "$B1" '^status: .*' 'status: done'
 [ -z "$(hook 77777777-7777-7777-7777-777777777777)" ] && ok "hook: skips a finished session" || bad "hook: skips a finished session"
 echo "{\"token_limit\": 250, \"folder_limits\": {\"$T/proj\": 100}}" > "$CLAUDE_CONFIG_DIR/session-flow/config.json"
-C=$(CLAUDE_CODE_SESSION_ID=12121212-1212-1212-1212-121212121212 $FLOW new "$T/proj" "Folder limit")
+C=$(CLAUDE_CODE_SESSION_ID=12121212-1212-1212-1212-121212121212 $FLOW new "$T/proj" "Folder limit" --type feature)
 echo '{"type":"assistant","message":{"usage":{"input_tokens":150000}}}' > "$TR"
 hook 12121212-1212-1212-1212-121212121212 | grep -q block && ok "hook: folder limit applies inside folder" || bad "hook: folder limit applies inside folder"
 echo "{\"session_id\":\"34343434-3434-3434-3434-343434343434\",\"transcript_path\":\"$TR\",\"cwd\":\"$T\"}" | $FLOW hook-stop | grep -q block && bad "hook: folder limit stays in its folder" || ok "hook: folder limit stays in its folder"
@@ -143,7 +143,7 @@ has "$A12" "^handovers: 44444444-4444-4444-4444-444444444444$" "relay records th
 # An app osascript launches must not inherit this chat's markers (it would act as a child chat).
 CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_PID=1 CLAUDECODE=1 python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; e = flow.clean_env(); sys.exit(any(k in e for k in ('CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_PID', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID')) or 'CLAUDE_CONFIG_DIR' not in e)" && ok "osascript env drops the chat's markers, keeps CLAUDE_CONFIG_DIR" || bad "osascript clean env"
 # A second relay needs that session's own Handoff, not the stale one; handovers stay in order.
-RL=$(CLAUDE_CODE_SESSION_ID=56565656-0000-0000-0000-000000000001 $FLOW new "$T/proj" "Relay twice")
+RL=$(CLAUDE_CODE_SESSION_ID=56565656-0000-0000-0000-000000000001 $FLOW new "$T/proj" "Relay twice" --type feature)
 fill "$RL" Handoff "First handoff."
 CLAUDE_CODE_SESSION_ID=56565656-0000-0000-0000-000000000001 $FLOW relay "$RL" >/dev/null 2>&1
 CLAUDE_CODE_SESSION_ID=56565656-0000-0000-0000-000000000002 $FLOW claim "$RL" >/dev/null
@@ -154,7 +154,7 @@ has "$RL" "^handovers: 56565656-0000-0000-0000-000000000001,56565656-0000-0000-0
 
 # tree --json: verdicts, handover chain, counts; bad notes skipped.
 sub "$C" '^handovers:.*' 'handovers: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-D=$(CLAUDE_CODE_SESSION_ID=dddddddd-dddd-dddd-dddd-dddddddddddd $FLOW new "$T/proj" "Deleted job")
+D=$(CLAUDE_CODE_SESSION_ID=dddddddd-dddd-dddd-dddd-dddddddddddd $FLOW new "$T/proj" "Deleted job" --type feature)
 mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x" "$T/proj/.session-flow-note/broken" "$T/p2/.session-flow-note"
 touch "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x/dddddddd-dddd-dddd-dddd-dddddddddddd.jsonl"
 echo "no front matter" > "$T/proj/.session-flow-note/broken/NOTE.md"
@@ -173,8 +173,21 @@ PY2
 [ "$(tq 'jobs["Other job"]["verdict"], jobs["Other job"]["waitingOn"]')" = "('waiting', 0)" ] && ok "tree: waiting verdict" || bad "tree: waiting verdict"
 [ "$(tq '[s["verdict"] for s in jobs["Folder limit"]["sessions"]]')" = "['handover', 'token-limit']" ] && ok "tree: handover chain then token-limit" || bad "tree: handover chain then token-limit: $(tq 'jobs["Folder limit"]["sessions"]')"
 [ "$(tq 'jobs["Deleted job"]["verdict"]')" = deleted ] && ok "tree: deleted (chat in trash, not done)" || bad "tree: deleted"
+[ "$(tq 'jobs["Fix login bug"]["type"], jobs["Fix login bug"]["children"][0]["type"], jobs["Other job"]["type"]')" = "('fix', 'fix', 'feature')" ] && ok "tree: type, children take the root's" || bad "tree: type: $(tq 'jobs["Fix login bug"]["type"], jobs["Fix login bug"]["children"][0]["type"]')"
+[ "$(tq 'len(jobs["Other job"]["started"]), jobs["Other job"]["started"][4]')" = "(10, '-')" ] && ok "tree: started date (YYYY-MM-DD)" || bad "tree: started: $(tq 'jobs["Other job"]["started"]')"
 [ "$(tq '"broken" in str(d)')" = False ] && ok "tree: bad note skipped" || bad "tree: bad note skipped"
-E=$(CLAUDE_CODE_SESSION_ID=eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee $FLOW new "$T/p2" "Live job")
+# hide / unhide: the pane's Remove section changes only the pane; the notes stay.
+[ "$(tq 'jobs["Other job"]["hidden"]')" = False ] && ok "tree: jobs shown by default" || bad "tree: hidden default"
+$FLOW hide "$B" | grep -q "^HIDDEN: " && ok "hide: prints HIDDEN" || bad "hide: prints HIDDEN"
+$FLOW hide "$B" >/dev/null
+$FLOW tree --json "$T/*/.session-flow-note" > "$J"
+[ "$(tq 'jobs["Other job"]["hidden"], jobs["Fix login bug"]["hidden"]')" = "(True, False)" ] && ok "hide: only that job is hidden" || bad "hide: $(tq 'jobs["Other job"]["hidden"]')"
+[ -f "$B" ] && [ "$(python3 -c "import json;print(json.load(open('$T/proj/.session-flow-note/.hidden')))")" = "['$(basename "$(dirname "$B")")']" ] && ok "hide: note kept, listed once in .hidden" || bad "hide: .hidden file"
+$FLOW hide "$(dirname "$A")/1-$(ls "$(dirname "$A")" | grep '^1-' | head -1 | cut -d- -f2-)/NOTE.md" >/dev/null 2>&1 && bad "hide: a subtask is refused" || ok "hide: a subtask is refused"
+$FLOW unhide "$B" | grep -q "^SHOWN: " && ok "unhide: prints SHOWN" || bad "unhide: prints SHOWN"
+$FLOW tree --json "$T/*/.session-flow-note" > "$J"
+[ "$(tq 'jobs["Other job"]["hidden"]')" = False ] && ok "unhide: shown again" || bad "unhide: shown again"
+E=$(CLAUDE_CODE_SESSION_ID=eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee $FLOW new "$T/p2" "Live job" --type feature)
 $FLOW tree --json "$T/p2/.session-flow-note" > "$J"
 [ "$(tq 'jobs["Live job"]["verdict"]')" = running ] && ok "tree: running verdict" || bad "tree: running verdict"
 [ "$(tq 'd["projects"][0]["name"]')" = p2 ] && ok "tree: project name from folder" || bad "tree: project name from folder"
@@ -184,10 +197,10 @@ W="$T/work"
 mkdir -p "$W"
 $FLOW config project_folders "[\"$W/Personal\", \"$W/Company\"]" >/dev/null
 mkdir -p "$W/Personal/proj-a/src" "$W/Personal/proj-b" "$W/Company/acme"
-$FLOW new "$W/Personal" "Personal job" >/dev/null
-$FLOW new "$W/Personal/proj-a" "A job" >/dev/null
-$FLOW new "$W/Personal/proj-b" "B job" >/dev/null
-$FLOW new "$W/Company/acme" "Acme job" >/dev/null
+$FLOW new "$W/Personal" "Personal job" --type feature >/dev/null
+$FLOW new "$W/Personal/proj-a" "A job" --type feature >/dev/null
+$FLOW new "$W/Personal/proj-b" "B job" --type feature >/dev/null
+$FLOW new "$W/Company/acme" "Acme job" --type feature >/dev/null
 cw() { $FLOW tree --json --cwd "$1" > "$J"; tq '[(p["name"], [j["name"] for j in p["jobs"]]) for p in d["projects"]]'; }
 [ "$(cw "$W/Personal/proj-a/src")" = "[('Personal/proj-a', ['A job'])]" ] && ok "tree --cwd: Personal project only, from a subfolder" || bad "tree --cwd: Personal project: $(cw "$W/Personal/proj-a/src")"
 [ "$(cw "$W/Personal")" = "[('Personal', ['Personal job'])]" ] && ok "tree --cwd: Personal folder itself only" || bad "tree --cwd: Personal folder: $(cw "$W/Personal")"
@@ -201,16 +214,16 @@ $FLOW config project_folders --unset >/dev/null
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 [ -e "$T/proj/.gitignore" ] && bad "gitignore: none outside git" || ok "gitignore: none outside git"
 G="$T/g"; mkdir -p "$G"; git -C "$G" init -q; printf 'node_modules' > "$G/.gitignore"
-$FLOW new "$G" "Git job" >/dev/null
+$FLOW new "$G" "Git job" --type feature >/dev/null
 git -C "$G" check-ignore -q .session-flow-note/x && ok "gitignore: notes ignored in git repo" || bad "gitignore: notes ignored in git repo"
 has "$G/.gitignore" "^node_modules$" "gitignore: existing last line kept intact"
-$FLOW new "$G" "Git job two" >/dev/null
+$FLOW new "$G" "Git job two" --type feature >/dev/null
 [ "$(grep -c '^\.session-flow-note/$' "$G/.gitignore")" = 1 ] && ok "gitignore: line added once" || bad "gitignore: line added once"
 [ -z "$(git -C "$G" status --porcelain --untracked-files=all | grep .session-flow-note)" ] && ok "gitignore: git status shows no notes" || bad "gitignore: git status shows no notes"
 H="$T/h"; mkdir -p "$H"; git -C "$H" init -q; echo ".session-flow-note/" >> "$H/.git/info/exclude"
-$FLOW new "$H" "Excluded job" >/dev/null
+$FLOW new "$H" "Excluded job" --type feature >/dev/null
 [ -e "$H/.gitignore" ] && bad "gitignore: skipped when already excluded" || ok "gitignore: skipped when already excluded"
-mkdir -p "$G/sub"; $FLOW new "$G/sub" "Sub job" >/dev/null
+mkdir -p "$G/sub"; $FLOW new "$G/sub" "Sub job" --type feature >/dev/null
 git -C "$G" check-ignore -q sub/.session-flow-note/x && ok "gitignore: subfolder project ignored" || bad "gitignore: subfolder project ignored"
 
 # ---------- settings ----------
@@ -219,7 +232,7 @@ mv "$CF" "$T/cf.bak"
 [ "$($FLOW config token_limit)" = 250 ] && ok "config: default token_limit" || bad "config: default token_limit"
 [ "$($FLOW config opener)" = '"auto"' ] && ok "config: default opener auto" || bad "config: default opener"
 [ "$($FLOW config separation.enabled)" = false ] && ok "config: separation off by default" || bad "config: separation default"
-[ "$($FLOW config auto_retire)" = true ] && [ "$($FLOW config trash_days)" = 7 ] && ok "config: auto_retire and trash_days defaults" || bad "config: retire defaults"
+[ "$($FLOW config auto_retire)" = false ] && [ "$($FLOW config trash_days)" = 7 ] && ok "config: auto_retire (unused) false and trash_days defaults" || bad "config: retire defaults"
 [ "$($FLOW config note_root)" = '"git"' ] && ok "config: note_root git by default" || bad "config: note_root default"
 $FLOW config | grep -q "(default)" && ok "config: lists defaults" || bad "config: lists defaults"
 [ ! -e "$CF" ] && ok "config: reading writes nothing" || bad "config: reading writes nothing"
@@ -239,7 +252,7 @@ echo '{}' > "$CF"
 
 # ---------- openers and separation (FLOW_DRY prints the commands) ----------
 P="$T/op"; mkdir -p "$P"
-O=$(CLAUDE_CODE_SESSION_ID=13131313-1313-1313-1313-131313131313 $FLOW new "$P" "Opener job")
+O=$(CLAUDE_CODE_SESSION_ID=13131313-1313-1313-1313-131313131313 $FLOW new "$P" "Opener job" --type feature)
 O1=$($FLOW add "$O" "One"); O2=$($FLOW add "$O" "Two")
 spl() { sub "$O" '^status: .*' 'status: working'; CLAUDE_CODE_ENTRYPOINT=cli "$@" $FLOW split "$O" 2>&1; }
 for o in iterm terminal tmux; do
@@ -299,16 +312,20 @@ G1=$(sub "$O2" '^session:.*' 'session: 15151515-1515-1515-1515-151515151515'; su
 out=$(CLAUDE_CODE_ENTRYPOINT=cli $FLOW goto "$O2" 2>&1)
 echo "$out" | grep -q "claude --resume 15151515" && ok "goto: resumes a closed chat" || bad "goto: $out"
 out=$(FLOW_MANUAL=1 $FLOW goto "$O2" 2>&1); echo "$out" | grep -q "MANUAL STEP.*claude --resume 15151515" && ok "goto: manual elsewhere" || bad "goto manual: $out"
-# auto_retire off: no trash.
-$FLOW config auto_retire false >/dev/null
-python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; flow.DRY=False; flow.mode = lambda *a: 'terminal'; flow.retire('16161616-1616-1616-1616-161616161616')" | grep -q "auto_retire is off" && ok "auto_retire off: chat is not trashed" || bad "auto_retire off"
-[ ! -s "$CLAUDE_CONFIG_DIR/session-flow/retire.tsv" ] || ! grep -q 16161616 "$CLAUDE_CONFIG_DIR/session-flow/retire.tsv" && ok "auto_retire off: nothing queued" || bad "auto_retire off queued"
+# Finished chats are kept: finish never queues a chat for the trash, even with an old auto_retire: true.
+$FLOW config auto_retire true >/dev/null
+mkdir -p "$T/keep"; KP=$(CLAUDE_CODE_SESSION_ID=16161616-1616-1616-1616-161616161616 $FLOW new "$T/keep" "Keep job" --type feature)
+fill "$KP" Result "kept"
+out=$(CLAUDE_CODE_SESSION_ID=16161616-1616-1616-1616-161616161616 CLAUDE_CODE_ENTRYPOINT=cli FLOW_DRY=0 FLOW_MANUAL=1 $FLOW finish "$KP" 2>&1)
+echo "$out" | grep -q "KEPT: .*never moved to the trash" && echo "$out" | grep -q "Type /exit" && ok "finish: the chat is kept (terminal wording)" || bad "finish keep: $out"
+{ [ ! -s "$CLAUDE_CONFIG_DIR/session-flow/retire.tsv" ] || ! grep -q 16161616 "$CLAUDE_CONFIG_DIR/session-flow/retire.tsv"; } && ok "finish: nothing queued for the trash" || bad "finish queued a chat for the trash"
+[ ! -e "$CLAUDE_CONFIG_DIR/session-flow/pending/16161616-1616-1616-1616-161616161616.json" ] || ! grep -q '"delete"' "$CLAUDE_CONFIG_DIR/session-flow/pending/16161616-1616-1616-1616-161616161616.json" && ok "finish: no delete step on the band" || bad "finish offered a delete step"
 $FLOW config auto_retire --unset >/dev/null
 
 # ---------- note_root ----------
 NR="$T/allnotes"; mkdir -p "$NR" "$T/nr"
 $FLOW config note_root "$NR" >/dev/null
-X=$(CLAUDE_CODE_SESSION_ID=17171717-1717-1717-1717-171717171717 $FLOW new "$T/nr" "Fixed root job")
+X=$(CLAUDE_CODE_SESSION_ID=17171717-1717-1717-1717-171717171717 $FLOW new "$T/nr" "Fixed root job" --type feature)
 case "$X" in */allnotes/.session-flow-note/fixed-root-job/NOTE.md) ok "note_root: a fixed folder holds the notes";; *) bad "note_root fixed: $X";; esac
 has "$X" "^folder: $T/nr$" "note_root: the note keeps the work folder"
 echo '{"type":"assistant","message":{"usage":{"input_tokens":999999}}}' > "$TR"
@@ -317,7 +334,7 @@ $FLOW config note_root --unset >/dev/null
 
 # ---------- lock ----------
 K="$T/lk"; mkdir -p "$K"
-KN=$(CLAUDE_CODE_SESSION_ID=18181818-1818-1818-1818-181818181818 $FLOW new "$K" "Lock job")
+KN=$(CLAUDE_CODE_SESSION_ID=18181818-1818-1818-1818-181818181818 $FLOW new "$K" "Lock job" --type feature)
 for i in 1 2 3 4 5 6; do $FLOW add "$KN" "Part $i" > "$T/add$i.out" 2>&1 & done; wait
 [ "$(ls -d "$(dirname "$KN")"/[0-9]-* | wc -l | tr -d ' ')" = 6 ] && ok "lock: 6 parallel adds make 6 subtasks" || bad "lock: parallel adds: $(cat "$T"/add*.out)"
 [ "$(ls -d "$(dirname "$KN")"/[0-9]-* | sed 's#.*/\([0-9]*\)-.*#\1#' | sort -n | tr '\n' ' ')" = "1 2 3 4 5 6 " ] && ok "lock: numbers unique and in order" || bad "lock: numbers"
@@ -366,13 +383,13 @@ out=$(CLAUDE_CONFIG_DIR="$SB/alt" dr CLAUDE_CONFIG_DIR="$SB/alt"); echo "$out" |
 # open-step: the band's Start / Wake buttons in a terminal go through flow.py.
 OS_ID=20202020-2020-2020-2020-202020202020
 mkdir -p "$T/os"
-OR=$(CLAUDE_CODE_SESSION_ID=$OS_ID $FLOW new "$T/os" "Open step job")
+OR=$(CLAUDE_CODE_SESSION_ID=$OS_ID $FLOW new "$T/os" "Open step job" --type feature)
 OC=$($FLOW add "$OR" "Child one")
 mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/pending"
 PF="$CLAUDE_CONFIG_DIR/session-flow/pending/$OS_ID.json"
 printf '{"steps":[{"kind":"start","title":"Child one","folder":"%s","prompt":"Run the session-flow skill. Your note: %s","note":"%s","id":"start-1"},{"kind":"wake","title":"root","folder":"%s","prompt":"wake","note":"%s","session":"%s","id":"wake-2"},{"kind":"delete","title":"x","id":"delete-3"}]}' "$T/os" "$OC" "$OC" "$T/os" "$OR" "$OS_ID" > "$PF"
 out=$(FLOW_MANUAL=1 $FLOW open-step start-1 --session $OS_ID 2>&1); rc=$?
-[ $rc = 3 ] && echo "$out" | grep -q "MANUAL STEP" && echo "$out" | grep -q "cd .* && claude 'Run the session-flow skill" && ok "open-step: manual mode exits 3 with the command" || bad "open-step manual ($rc): $out"
+[ $rc = 3 ] && echo "$out" | grep -q "MANUAL STEP" && echo "$out" | grep -q "cd .* && claude --name 'feat: Child one' 'Run the session-flow skill" && ok "open-step: manual mode exits 3 with the command (chat named)" || bad "open-step manual ($rc): $out"
 out=$(FLOW_DRY=0 FLOW_MANUAL=1 $FLOW open-step start-1 --session $OS_ID 2>&1)
 [ "$(python3 -c "import json; print(len(json.load(open('$PF'))['steps']))")" = 3 ] && ok "open-step: a manual step is not saved twice" || bad "open-step saved a duplicate step"
 out=$(CLAUDE_CODE_ENTRYPOINT= $FLOW config opener tmux >/dev/null; TMUX=1 $FLOW open-step start-1 --session $OS_ID 2>&1); rc=$?
@@ -390,7 +407,7 @@ echo "$out" | grep -q "ALREADY" && grep -q '"status": "already started (working)
 UC="$T/uc"; mkdir -p "$UC"
 au() { CLAUDE_CONFIG_DIR="$UC" $FLOW apply-userconfig "$1" 2>&1; }
 cf() { CLAUDE_CONFIG_DIR="$UC" $FLOW config "$1"; }
-DEF='{"separation":false,"protected_folders":"","opener":"auto","auto_retire":true,"trash_days":7,"token_limit":250}'
+DEF='{"separation":false,"protected_folders":"","opener":"auto","trash_days":7,"token_limit":250}'
 out=$(au "$DEF"); [ -z "$out" ] && [ ! -f "$UC/session-flow/config.json" ] && ok "apply-userconfig: first run with defaults writes nothing" || bad "apply-userconfig defaults: $out"
 CLAUDE_CONFIG_DIR="$UC" $FLOW config separation '{"enabled": true, "protected": ["~/co"]}' >/dev/null
 out=$(au "$DEF"); [ "$(cf separation.enabled)" = true ] && ok "apply-userconfig: unchanged answers keep hand edits" || bad "apply-userconfig undid a hand edit: $out"
@@ -405,7 +422,7 @@ au 'nope' >/dev/null; [ $? = 2 ] && ok "apply-userconfig: non-JSON refused" || b
 
 # ---------- start (the job tree pane's Start chat) and goto --desktop ----------
 S="$T/st"; mkdir -p "$S"
-SR=$(CLAUDE_CODE_SESSION_ID=19191919-1919-1919-1919-191919191919 $FLOW new "$S" "Start job")
+SR=$(CLAUDE_CODE_SESSION_ID=19191919-1919-1919-1919-191919191919 $FLOW new "$S" "Start job" --type feature)
 S1=$($FLOW add "$SR" "One"); S2=$($FLOW add "$SR" "Two")
 startable() { $FLOW tree --json --cwd "$S" | python3 -c "import json,sys; d=json.load(sys.stdin); print([k['startable'] for k in d['projects'][0]['jobs'][0]['children']])"; }
 [ "$(startable)" = "[False, False]" ] && ok "start: nothing startable before the parent splits" || bad "start: before split $(startable)"
@@ -445,7 +462,7 @@ fi
 # Hidden folder and old-name migration (1.1.0).
 has "$T/proj/.session-flow-note/INDEX.md" "^# Session flow: proj$" "index: title names the project"
 M="$T/mig"; mkdir -p "$M"; git -C "$M" init -q; printf 'node_modules\nsession-flow-note/\n' > "$M/.gitignore"
-MN=$(CLAUDE_CODE_SESSION_ID=30303030-3030-3030-3030-303030303030 $FLOW new "$M" "Old job")
+MN=$(CLAUDE_CODE_SESSION_ID=30303030-3030-3030-3030-303030303030 $FLOW new "$M" "Old job" --type feature)
 mv "$M/.session-flow-note" "$M/session-flow-note"
 OLDP="$M/session-flow-note/old-job/NOTE.md"
 $FLOW status "$M" | grep -q "Old job" && ok "migrate: status finds an old folder" || bad "migrate: status"
@@ -453,5 +470,135 @@ $FLOW status "$M" | grep -q "Old job" && ok "migrate: status finds an old folder
 has "$M/.gitignore" "^\.session-flow-note/$" "migrate: gitignore line renamed"
 [ "$(grep -c 'session-flow-note' "$M/.gitignore")" = 1 ] && ok "migrate: no second gitignore line" || bad "migrate: gitignore lines: $(cat "$M/.gitignore")"
 $FLOW add "$OLDP" "Child via old path" >/dev/null && [ -f "$M/.session-flow-note/old-job/1-child-via-old-path/NOTE.md" ] && ok "migrate: an old note path still works" || bad "migrate: old note path"
+
+# ---------- task types and session names (1.2.0) ----------
+TY="$T/types"; mkdir -p "$TY"
+$FLOW new "$TY" "No type" >/dev/null 2>&1 && bad "type: new refused with no --type" || ok "type: new refused with no --type"
+$FLOW new "$TY" "Bad type" --type chore >/dev/null 2>&1 && bad "type: new refused with a bad --type" || ok "type: new refused with a bad --type"
+F=$(CLAUDE_CODE_SESSION_ID=40404040-4040-4040-4040-404040404040 $FLOW new "$TY" "Dark mode" --type feature)
+has "$F" "^type: feature$" "type: stored in the root's header"
+I=$(CLAUDE_CODE_SESSION_ID=41414141-4141-4141-4141-414141414141 $FLOW new "$TY" "Faster load" --type improvement)
+has "$I" "^type: improve$" "type: 'improvement' is stored as improve"
+F1=$($FLOW add "$F" "Toggle in settings"); has "$F1" "^type: feature$" "type: a feature's subtask defaults to feature"
+F2=$($FLOW add "$F" "Toggle forgets choice" --type fix); has "$F2" "^type: fix$" "type: add --type fix"
+I1=$($FLOW add "$I" "Cache themes"); has "$I1" "^type: improve$" "type: an improvement's subtask takes its type"
+$FLOW add "$F" "Bad child" --type chore >/dev/null 2>&1 && bad "type: add refused with a bad --type" || ok "type: add refused with a bad --type"
+nm() { python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; print(flow.Note('$1').session_name())"; }
+[ "$(nm "$F")" = "feat: Dark mode" ] && ok "name: feature root is 'feat: <job>'" || bad "name feat: $(nm "$F")"
+[ "$(nm "$F1")" = "feat: Toggle in settings" ] && ok "name: feature subtask is 'feat: <name>'" || bad "name feat child"
+[ "$(nm "$F2")" = "fix: Toggle forgets choice" ] && ok "name: fix is 'fix: <name>'" || bad "name fix"
+[ "$(nm "$I")" = "improve: Faster load" ] && ok "name: improvement is 'improve: <name>'" || bad "name improve"
+OLD="$T/types/.session-flow-note/old/NOTE.md"; mkdir -p "$(dirname "$OLD")"
+printf -- '---\njob: Old job\nstatus: working\nsession: \n---\n# Old job\n\n## Task\nx\n' > "$OLD"
+[ "$(nm "$OLD")" = "Old job" ] && ok "name: an older note with no type keeps its plain name" || bad "name old"
+OC=$($FLOW add "$OLD" "Old child"); has "$OC" "^type: $" "type: an older root gives its subtask no type"
+# Terminal openers pass the name with claude --name; manual steps show it too.
+$FLOW config opener iterm >/dev/null
+out=$(CLAUDE_CODE_ENTRYPOINT=cli $FLOW split "$F" 2>&1)
+echo "$out" | grep -q "claude --session-id [0-9a-f-]* --name .*feat: Toggle in settings" && ok "name: the terminal opener runs claude --name" || bad "name opener: $out"
+$FLOW config opener --unset >/dev/null
+sub "$F" '^status: .*' 'status: working'
+out=$(FLOW_MANUAL=1 $FLOW split "$F" 2>&1)
+echo "$out" | grep -q "claude --name 'feat: Toggle in settings'" && ok "name: the manual step's terminal command names the chat" || bad "name manual: $out"
+# hook-title: names a chat that owns a note; quiet for other chats.
+ht() { python3 -c "import json,sys; print(json.dumps({'hook_event_name': sys.argv[1], 'session_id': sys.argv[2], 'cwd': sys.argv[3], 'prompt': sys.argv[4]}))" "$@" | $FLOW hook-title; }
+out=$(ht SessionStart 40404040-4040-4040-4040-404040404040 "$TY" "")
+echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin)['hookSpecificOutput']; sys.exit(0 if d=={'hookEventName':'SessionStart','sessionTitle':'feat: Dark mode'} else 1)" && ok "hook-title: SessionStart gives sessionTitle 'feat: Dark mode'" || bad "hook-title start: $out"
+[ -z "$(ht UserPromptSubmit 40404040-4040-4040-4040-404040404040 "$TY" "hello")" ] && ok "hook-title: not again on a later prompt (a name the user gives is kept)" || bad "hook-title repeats"
+out=$(ht UserPromptSubmit 42424242-4242-4242-4242-424242424242 "$T" "Run the session-flow skill. Your note: $F2
+Start this subtask.")
+echo "$out" | grep -q '"sessionTitle": "fix: Toggle forgets choice"' && echo "$out" | grep -q '"hookEventName": "UserPromptSubmit"' && ok "hook-title: a first prompt naming a note titles the chat (desktop start)" || bad "hook-title prompt: $out"
+out=$(ht UserPromptSubmit 41414141-4141-4141-4141-414141414141 "$TY" "go on")
+echo "$out" | grep -q '"sessionTitle": "improve: Faster load"' && ok "hook-title: once on the first prompt of a chat that owns a note" || bad "hook-title once: $out"
+[ -z "$(ht SessionStart 43434343-4343-4343-4343-434343434343 "$TY" "")" ] && ok "hook-title: quiet for a chat with no note" || bad "hook-title no note"
+[ -z "$(echo 'not json' | $FLOW hook-title)" ] && ok "hook-title: bad input is ignored" || bad "hook-title bad input"
+# ---------- fixes and improvements as children of any session (1.2.0) ----------
+FX="$T/fixes"; mkdir -p "$FX"
+export CLAUDE_CODE_SESSION_ID=50505050-5050-5050-5050-505050505050
+R=$($FLOW new "$FX" "Search box" --type feature --task "Add a search box.")
+R1=$($FLOW add "$R" "Input field"); R2=$($FLOW add "$R" "Results list")
+$FLOW split "$R" >/dev/null
+# A fix on a running note: it waits, the fix runs, then the note is woken (as for any subtask).
+export CLAUDE_CODE_SESSION_ID=51515151-5151-5151-5151-515151515151
+$FLOW claim "$R1" >/dev/null
+R1F=$($FLOW add "$R1" "Input loses focus" --type fix --task "Keep focus after typing.")
+has "$R1F" "^type: fix$" "fix on a running note: type fix"
+out=$($FLOW split "$R1")
+echo "$out" | grep -q "DRY open (start): $R1F" && [ "$(st "$R1")" = waiting ] && ok "fix on a running note: it starts and the note waits" || bad "fix running split: $out"
+export CLAUDE_CODE_SESSION_ID=52525252-5252-5252-5252-525252525252
+$FLOW claim "$R1F" >/dev/null; fill "$R1F" Result "Focus kept."
+out=$($FLOW finish "$R1F")
+echo "$out" | grep -q "DRY wake: $R1" && ok "fix on a running note: its finish wakes the note" || bad "fix running wake: $out"
+has "$R1" "1.1 Input loses focus" "fix on a running note: result rolled up into it"
+export CLAUDE_CODE_SESSION_ID=51515151-5151-5151-5151-515151515151
+fill "$R1" Result "Input done."; $FLOW finish "$R1" >/dev/null
+[ "$(st "$R1")" = done ] && ok "fix on a running note: the note then finishes" || bad "fix running note finish"
+# A done note takes no plain subtask, only a fix or an improvement.
+$FLOW add "$R1" "More stuff" >/dev/null 2>&1 && bad "done note refuses a plain subtask" || ok "done note refuses a plain subtask"
+$FLOW add "$R1" "More stuff" --type feature >/dev/null 2>&1 && bad "done note refuses a feature subtask" || ok "done note refuses a feature subtask"
+# R2 is now running; meanwhile R1 (done) gets a fix and an improvement.
+R1G=$($FLOW add "$R1" "Clear button missing" --type fix --task "Add a clear button.")
+R1H=$($FLOW add "$R1" "Faster typing" --type improve)
+[ "$(st "$R1")" = done ] && [ "$(st "$R1G")" = pending ] && ok "fix on a finished note: added, the note stays done" || bad "fix done add"
+out=$($FLOW split "$R1")
+echo "$out" | grep -q "DRY open (start): $R1G" && ok "fix on a finished note: split starts it" || bad "fix done split: $out"
+echo "$out" | grep -q "STARTED: " && ! echo "$out" | grep -q WAITING && ok "fix on a finished note: the note is not told to wait" || bad "fix done no wait: $out"
+[ "$(st "$R1")" = done ] && ok "fix on a finished note: split leaves it done" || bad "fix done split status: $(st "$R1")"
+export CLAUDE_CODE_SESSION_ID=53535353-5353-5353-5353-535353535353
+$FLOW claim "$R1G" >/dev/null; fill "$R1G" Result "Clear button added."; fill "$R1G" "Gist out" "Clear is in input.tsx."
+out=$($FLOW finish "$R1G")
+echo "$out" | grep -q "DRY open (start): $R1H" && ok "fix on a finished note: the next fix/improvement starts after it" || bad "fix done next: $out"
+has "$R1H" "Clear is in input.tsx." "fix on a finished note: gist passed to the next one"
+export CLAUDE_CODE_SESSION_ID=54545454-5454-5454-5454-545454545454
+$FLOW claim "$R1H" >/dev/null; fill "$R1H" Result "Typing is faster."
+out=$($FLOW finish "$R1H")
+echo "$out" | grep -q "ROLLED UP into" && ! echo "$out" | grep -q "DRY wake" && ok "fix on a finished note: no wake into the finished chat" || bad "fix done wake: $out"
+echo "$out" | grep -q "DRY open" && bad "fix on a finished note: opened something else: $out" || ok "fix on a finished note: nothing else opens"
+[ "$(st "$R1")" = done ] && ok "fix on a finished note: the note stays done" || bad "fix done stays done"
+has "$R1" "Clear button added." "fix on a finished note: result in its Children's results"
+has "$R1" "Typing is faster." "improvement on a finished note: result in its Children's results"
+[ "$(st "$R")" = waiting ] && [ "$(st "$R2")" = pending ] && ok "fix on a finished note: the feature and its other subtasks are untouched" || bad "fix done ancestors: $(st "$R") $(st "$R2")"
+grep -q "Clear button added." "$R" && bad "fix on a finished note: rolled into the root" || ok "fix on a finished note: does not roll up past its note"
+# A fix on a finished root (the whole job done): stays complete, no JOB COMPLETE again.
+export CLAUDE_CODE_SESSION_ID=55555555-5555-5555-5555-555555555555
+Q=$($FLOW new "$FX" "Tiny job" --type feature); fill "$Q" Result "Done."; $FLOW finish "$Q" >/dev/null
+QF=$($FLOW add "$Q" "Typo" --type fix)
+$FLOW split "$Q" >/dev/null; [ "$(st "$Q")" = done ] && ok "fix on a finished root: root stays done" || bad "fix root split"
+export CLAUDE_CODE_SESSION_ID=56565656-5656-5656-5656-565656565656
+$FLOW claim "$QF" >/dev/null; fill "$QF" Result "Typo fixed."
+out=$($FLOW finish "$QF")
+echo "$out" | grep -q "ROLLED UP" && ! echo "$out" | grep -q "JOB COMPLETE\|DRY wake" && ok "fix on a finished root: rolls up, no wake" || bad "fix root finish: $out"
+# start (the pane's Start chat) works on a pending fix under a done note.
+QG=$($FLOW add "$Q" "Second typo" --type fix)
+out=$($FLOW start "$QG" --desktop 2>&1); [ $? -eq 3 ] && echo "$out" | grep -q '"name": "fix: Second typo"' && ok "start: a fix under a done note can be started by hand" || bad "start fix done: $out"
+
+# Guided sidebar steps: in the desktop app, claiming a note leaves the one manual sidebar step.
+mkdir -p "$T/side"; SB="$CLAUDE_CONFIG_DIR/session-flow/pending"
+sbstep() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('|'.join(s['text'] for s in d['steps'] if s['kind']=='sidebar'))" "$SB/$1.json" 2>/dev/null; }
+export CLAUDE_CODE_SESSION_ID=60606060-6060-6060-6060-606060606060
+SR=$(FLOW_DRY=0 FLOW_MANUAL=1 $FLOW new "$T/side" "Dark mode" --type feature)
+D=$(sed -n 's/^started: \(..........\).*/\1/p' "$SR")
+[ "$(sbstep 60606060-6060-6060-6060-606060606060)" = "Make a sidebar section \"Dark mode · $D\" and move this chat into it." ] && ok "sidebar: a feature's mother session gets its section step" || bad "sidebar root: $(sbstep 60606060-6060-6060-6060-606060606060)"
+SC=$($FLOW add "$SR" "Toggle")
+export CLAUDE_CODE_SESSION_ID=61616161-6161-6161-6161-616161616161
+FLOW_DRY=0 FLOW_MANUAL=1 $FLOW claim "$SC" >/dev/null; FLOW_DRY=0 FLOW_MANUAL=1 $FLOW claim "$SC" >/dev/null
+[ "$(sbstep 61616161-6161-6161-6161-616161616161)" = "In the sidebar, nest this chat under \"feat: Dark mode\" (in the section \"Dark mode · $D\")." ] && ok "sidebar: a child is nested under its parent, once" || bad "sidebar child: $(sbstep 61616161-6161-6161-6161-616161616161)"
+export CLAUDE_CODE_SESSION_ID=62626262-6262-6262-6262-626262626262
+FLOW_DRY=0 FLOW_MANUAL=1 $FLOW new "$T/side" "Login timeout" --type fix >/dev/null
+[ -z "$(sbstep 62626262-6262-6262-6262-626262626262)" ] && ok "sidebar: a standalone fix has no section step" || bad "sidebar standalone fix"
+export CLAUDE_CODE_SESSION_ID=63636363-6363-6363-6363-636363636363
+SR2=$(FLOW_DRY=0 CLAUDE_CODE_ENTRYPOINT=cli $FLOW new "$T/side" "Terminal job" --type feature)
+[ -z "$(sbstep 63636363-6363-6363-6363-636363636363)" ] && ok "sidebar: no step in a terminal" || bad "sidebar terminal"
+
+HJ="$HERE/../../../hooks/hooks.json"
+if [ -f "$HJ" ]; then
+  python3 - "$HJ" <<'PYJ' && ok "plugin: SessionStart and UserPromptSubmit run flow.py hook-title" || bad "plugin: title hooks missing"
+import json, sys
+h = json.load(open(sys.argv[1]))["hooks"]
+for ev in ("SessionStart", "UserPromptSubmit"):
+    cmd = h[ev][0]["hooks"][0]["command"]
+    assert cmd.endswith('/skills/session-flow/scripts/flow.py" hook-title'), cmd
+PYJ
+fi
 
 echo; echo "$pass passed, $fail failed"; rm -rf "$T"; [ $fail -eq 0 ]

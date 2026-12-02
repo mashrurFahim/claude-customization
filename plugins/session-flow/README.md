@@ -6,7 +6,8 @@ A Claude Code plugin that runs every job the same way: one job per chat, one ste
 - A job that needs several steps splits into subtasks. Each subtask runs in its own new chat, one after another, never in parallel.
 - A parent chat waits until its subtasks are done, then rolls up their results. In the end, the root note holds the whole job.
 - When a chat gets long (250K tokens by default), it writes a handoff and a fresh chat takes over the same note.
-- Finished chats go to a trash (kept 7 days), so old chats don't pile up. You only deal with the notes.
+- Every job has a type, like a Git commit: feature, fix or improvement. Its chats are named `feat: <name>`, `fix: <name>` or `improve: <name>`, so they are easy to tell apart.
+- Finished chats are kept, so you can resume any of them later. Only you remove them.
 
 It works in the terminal (`claude` CLI) and in the Claude desktop app.
 
@@ -24,7 +25,7 @@ In Claude Code:
 Answer the install questions (all have defaults; see [Settings](#settings)), then start a new chat. The plugin brings:
 
 - the **session-flow skill** and its script, `flow.py`;
-- the **Stop hook** that hands a long chat off to a fresh one;
+- the **Stop hook** that hands a long chat off to a fresh one, and the **title hooks** that name each chat `feat:`, `fix:` or `improve: <name>`;
 - the **band** above the prompt, with a button for any step the plugin can't do by itself;
 - the **job tree pane** (`/flow-tree`), with every job of the project.
 
@@ -45,12 +46,18 @@ No band and no pane, but the notes, subtasks, handoffs and terminal tabs all wor
    git clone https://github.com/mashrurFahim/customize-claude
    cp -R customize-claude/plugins/session-flow/skills/session-flow ~/.claude/skills/
    ```
-2. Add the Stop hook to `~/.claude/settings.json` (merge it into any `hooks` you already have):
+2. Add the Stop hook and the title hooks to `~/.claude/settings.json` (merge them into any `hooks` you already have):
    ```json
    {
      "hooks": {
        "Stop": [{ "hooks": [{ "type": "command",
          "command": "python3 \"$HOME/.claude/skills/session-flow/scripts/flow.py\" hook-stop",
+         "timeout": 10 }] }],
+       "SessionStart": [{ "hooks": [{ "type": "command",
+         "command": "python3 \"$HOME/.claude/skills/session-flow/scripts/flow.py\" hook-title",
+         "timeout": 10 }] }],
+       "UserPromptSubmit": [{ "hooks": [{ "type": "command",
+         "command": "python3 \"$HOME/.claude/skills/session-flow/scripts/flow.py\" hook-title",
          "timeout": 10 }] }]
      }
    }
@@ -70,13 +77,15 @@ Install only one of the two. If both are installed, `flow doctor` warns that the
 1. Open Claude Code in a project folder and say what you want, for example:
    > Start a new job: add a dark mode to the settings page. Use session-flow.
 
-   Claude creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it.
+   Claude asks whether it is a feature, a fix or an improvement, then creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it, in a chat named `feat: Add dark mode`.
 2. If the job has several real parts, Claude splits it: it adds subtasks (`1-theme-tokens`, `2-settings-toggle`, …), and this chat waits. The first subtask opens in a new chat by itself (a new terminal tab), or, in the desktop app, the band shows **Start next session**.
 3. Each subtask chat does its part, writes its **Result** in its note and finishes. The next subtask starts. When the last one finishes, the parent chat wakes up, joins the results and finishes too.
-4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it; the chat then moves to the trash.
+4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it when you like; the chat is kept, and `claude --resume` finds it later.
 5. Read the root note: its Result sums up the whole job.
 
-Other things to say: "split this up", "add a fix for …" (becomes the next subtask), "we're done" or "wrap up" (finish). Or type `/session-flow`.
+Other things to say: "split this up", "add a fix for …" or "improve …" (becomes a subtask of the exact chat that needs it), "we're done" or "wrap up" (finish). Or type `/session-flow`.
+
+Fixes and improvements can go on any chat, also one that is already finished. On a finished chat the fix runs in its own chat, its Result lands in that chat's note, and the finished chat and its feature stay done: nothing is reopened or woken.
 
 What's in a note:
 
@@ -118,7 +127,12 @@ The desktop app can't be driven from a script, so flow.py saves each step it can
 
 - **Start next session**: opens a new chat in the right folder, with its first message filled in. Press Return to send it.
 - **Wake parent**: sent to the parent chat right away. A button and **Copy message** show up only if that fails.
-- **Delete reminder**: the desktop app can't delete a chat from a plugin. Delete the finished chat yourself; its result is saved in its note.
+- **Sidebar step**: a plugin can't make sidebar sections or nest chats in the desktop app, so when a chat takes on a note there, the band shows the one step to do by hand, with **Copy name** (the section or parent name) and **Done** (hides it for good):
+  - a feature's mother session: *Make a sidebar section "Dark mode · 2026-12-02" and move this chat into it.*
+  - a subtask, fix or improvement: *In the sidebar, nest this chat under "feat: Dark mode" (in the section "Dark mode · 2026-12-02").*
+  - a fix or improvement that belongs to no feature: no step (it has no section).
+
+  The chat names already carry their prefix, so the sidebar reads well before you do these steps. The plugin never writes the desktop app's own storage. The job tree pane always shows the full layout.
 
 Without the plugin (skill by hand), do the printed step yourself.
 
@@ -130,6 +144,8 @@ Without the plugin (skill by hand), do the printed step yourself.
 - **Start chat**: only on the next subtask of a waiting job, when no other subtask is running. Opens it in a new tab, or a new desktop chat with its first message filled in.
 - **Open note**.
 
+Each feature has its own section, named `<feature> · YYYY-MM-DD` (the day it started), with its mother session (`feat: <feature>`) and its subtasks, fixes and improvements nested below. A fix or improvement that belongs to no feature is listed under the project with no section. Every row shows its prefix (`feat:`, `fix:`, `improve:`). Finished sections stay. Press a section's header for **Remove section** (on a standalone fix or improvement: **Remove from pane**): it only hides it from the pane, and its notes and chats are kept. The **N removed from the pane** row lists them again, each with **Show section again**. (`flow hide <job note>` / `flow unhide <job note>` do the same from a terminal; the list is `.session-flow-note/.hidden`.)
+
 The **Job tree pane** setting: `auto` opens it by itself when the chat is part of a job, `manual` only with `/flow-tree`, `off` never.
 
 ## Settings
@@ -140,10 +156,9 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 
 | Question | Key | Default |
 |---|---|---|
-| Account separation | `separation.enabled` | off |
-| Protected folders (comma-separated) | `separation.protected` | none |
+| Desktop-only folders (never open terminal tabs) | `separation.enabled` | off |
+| Desktop-only folder list (comma-separated) | `separation.protected` | none |
 | Terminal opener | `opener` | `auto` |
-| Auto-retire finished chats | `auto_retire` | on |
 | Trash days | `trash_days` | `7` |
 | Token limit (thousands) | `token_limit` | `250` (250K tokens) |
 | Job tree pane | (plugin only) | `auto` |
@@ -155,11 +170,11 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 | `token_limit` | `250` | context size, in thousands of tokens, at which a chat hands off (`250` = 250K). A value of 10000 or more is read as raw tokens, so old configs keep working |
 | `folder_limits` | `{}` | a different limit in a folder, in thousands, e.g. `{"~/big-repo": 400}` |
 | `note_root` | `"git"` | where notes live: `git` (repo root, else the folder), `folder` (the chat's folder), or one fixed folder for all notes |
-| `separation` | `{"enabled": false, "protected": []}` | protected folders get manual steps only, never terminal tabs |
+| `separation` | `{"enabled": false, "protected": []}` | desktop-only folders: the folders listed under `protected` never get terminal tabs, only manual steps |
 | `opener` | `"auto"` | `auto`, `iterm`, `terminal`, `tmux` or `print` |
 | `iterm_profile` | `""` | iTerm2 profile for new tabs (empty: default). Use one that doesn't start `claude` by itself |
 | `launcher` | `""` | your own opener script (advanced; see SKILL.md) |
-| `auto_retire` | `true` | a finished chat goes to the trash once it exits |
+| `auto_retire` | `false` | no longer used: finished chats are always kept (accepted so old configs stay valid) |
 | `trash_days` | `7` | days a chat stays in the trash |
 | `roots` | `[]` | note folders `flow tree --json` shows by default (globs allowed) |
 | `project_folders` | `[]` | parent folders whose subfolders are each a project (for the job tree pane) |
@@ -174,9 +189,9 @@ Example (`config.json`):
 }
 ```
 
-### Account separation (optional, off by default)
+### Desktop-only folders (optional, off by default)
 
-If you keep some folders for another account (for example, work done only in the desktop app), turn on **Account separation** and list those folders. flow.py then never opens terminal tabs for chats in them; you get manual steps (and band buttons) instead.
+Turn on **Desktop-only folders** and list the folders that should never get terminal tabs, for whatever reason (for example, work for another account that you do only in the desktop app). flow.py then never opens terminal tabs for chats in them; you get manual steps (and band buttons) instead. This setting was called **Account separation** before; its config key is still `separation`, so existing configs keep working.
 
 ```bash
 flow.py config separation '{"enabled": true, "protected": ["~/work/client"]}'
@@ -184,15 +199,15 @@ flow.py config separation '{"enabled": true, "protected": ["~/work/client"]}'
 
 ## Trash and restore
 
-A finished chat is retired: once it exits, its history file moves to `~/.claude/session-flow/trash/<date>/<project folder>/`. After `trash_days` days it is deleted for good. The note keeps the Result either way.
+A finished chat is kept where it is, so `claude --resume` (or the desktop app) finds it later. Only a chat that handed off at the token limit (`flow relay`), or one you asked to delete (`flow retire`), is retired: once it exits, its history file moves to `~/.claude/session-flow/trash/<date>/<project folder>/`. After `trash_days` days it is deleted for good. The note keeps everything either way.
 
 To bring a chat back, move its `.jsonl` file from the trash back to `~/.claude/projects/<the same project folder>/`, then `claude --resume` in that project finds it.
 
-Turn `auto_retire` off to keep finished chats where they are. Every action is logged in `~/.claude/session-flow/flow.log`.
+Every action is logged in `~/.claude/session-flow/flow.log`.
 
 ## flow doctor
 
-`flow.py doctor` checks Python, your settings, the Stop hook (missing or installed twice), the opener, protected folders, roots, whether notes are gitignored, and the desktop app. Each line is `ok`, `warn` or `FAIL`, with a fix. It exits 1 only on real problems.
+`flow.py doctor` checks Python, your settings, the Stop hook (missing or installed twice), the opener, desktop-only folders, roots, whether notes are gitignored, and the desktop app. Each line is `ok`, `warn` or `FAIL`, with a fix. It exits 1 only on real problems.
 
 ## Troubleshooting
 
@@ -200,7 +215,7 @@ Turn `auto_retire` off to keep finished chats where they are. Every action is lo
 |---|---|
 | A long chat never hands off | `flow doctor`: the Stop hook is missing. Install the plugin, or add the hook by hand |
 | Hands off twice, or two bands | The plugin and a hand-made Stop hook (or the old `session-flow-buttons` plugin) are both installed. Remove one: `/plugin uninstall session-flow-buttons@customize-claude` |
-| No new tab opens; a command is printed | You're on the `print` opener (or Linux without tmux, or a protected folder). Run the printed command, or set `opener` |
+| No new tab opens; a command is printed | You're on the `print` opener (or Linux without tmux, or a desktop-only folder). Run the printed command, or set `opener` |
 | macOS: "not allowed to send Apple events" | System Settings → Privacy & Security → Automation: allow your terminal to control iTerm2 / Terminal |
 | New iTerm2 tab starts its own `claude` | Your iTerm2 profile runs `claude` on start. Set `iterm_profile` to a plain profile |
 | "a subtask is already running" | Only one runs at a time. Finish it first, or open it with Go to chat |
@@ -213,7 +228,8 @@ Testing without opening chats: `FLOW_DRY=1` prints what would happen; `FLOW_MANU
 ## Limits
 
 - One subtask runs at a time, by design.
-- The desktop app can't open, wake or delete chats by itself: you press the band's buttons (or follow the printed step), and you delete finished desktop chats yourself.
+- The desktop app can't open or wake chats by itself: you press the band's buttons (or follow the printed step).
+- The desktop sidebar's sections and nesting are made by hand (the band says which); the job tree pane shows them for you either way.
 - Linux and WSL need tmux for automatic tabs.
 - Native Windows: printed commands only, untested.
 

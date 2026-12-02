@@ -1,9 +1,9 @@
 {
-  "name": "claude-skills",
+  "name": "claude-customization",
   "owner": {
     "name": "mashrurFahim"
   },
-  "description": "Skills and plugins from claude-skills: session-flow and its helpers",
+  "description": "Skills and plugins from claude-customization: session-flow and its helpers",
   "plugins": [
     {
       "name": "session-flow",

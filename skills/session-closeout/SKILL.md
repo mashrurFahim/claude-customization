@@ -12,7 +12,7 @@ Each chat session works like an agent with one job. When its job is done, it lea
 
 It works in any project, and in any folder layout.
 
-**Runs only when the user names it.** Normal sessions close with the `session-flow` skill. If this chat is part of a `session-flow` job (`grep -rl "^session: $CLAUDE_CODE_SESSION_ID$" "<project root>/session-flow-note"` finds its note), say so in one line before going on, since that job's note will not get this closeout.
+**Runs only when the user names it.** Normal sessions close with the `session-flow` skill. If this chat is part of a `session-flow` job (`grep -rl "^session: $CLAUDE_CODE_SESSION_ID$" "<project root>/.session-flow-note"` finds its note), say so in one line before going on, since that job's note will not get this closeout.
 
 ## 1. Find the project and the session
 

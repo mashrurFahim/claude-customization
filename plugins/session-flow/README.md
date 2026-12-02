@@ -2,7 +2,7 @@
 
 A Claude Code plugin that runs every job the same way: one job per chat, one step at a time, one note per job.
 
-- Each job gets a note: `<project>/session-flow-note/<job>/NOTE.md`.
+- Each job gets a note: `<project>/.session-flow-note/<job>/NOTE.md`.
 - A job that needs several steps splits into subtasks. Each subtask runs in its own new chat, one after another, never in parallel.
 - A parent chat waits until its subtasks are done, then rolls up their results. In the end, the root note holds the whole job.
 - When a chat gets long (250K tokens by default), it writes a handoff and a fresh chat takes over the same note.
@@ -62,14 +62,15 @@ Install only one of the two. If both are installed, `flow doctor` warns that the
 ### Needs
 
 - Python 3.8 or newer (`python3`). Nothing else to install.
-- git is optional: in a git repo, notes live at the repo root, and `session-flow-note/` is added to `.gitignore`, since notes are local to your machine.
+- git is optional: in a git repo, notes live at the repo root, and `.session-flow-note/` is added to `.gitignore`, since notes are local to your machine.
+- The notes folder is hidden (`.session-flow-note/`, like `.git`), and its `INDEX.md` starts with the project's name (`# Session flow: my-app`). A folder from before 1.1.0 named `session-flow-note/` is renamed by itself the first time flow.py touches it, along with its `.gitignore` line; old note paths keep working.
 
 ## Your first job
 
 1. Open Claude Code in a project folder and say what you want, for example:
    > Start a new job: add a dark mode to the settings page. Use session-flow.
 
-   Claude creates the note `session-flow-note/add-dark-mode/NOTE.md` and works on it.
+   Claude creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it.
 2. If the job has several real parts, Claude splits it: it adds subtasks (`1-theme-tokens`, `2-settings-toggle`, …), and this chat waits. The first subtask opens in a new chat by itself (a new terminal tab), or, in the desktop app, the band shows **Start next session**.
 3. Each subtask chat does its part, writes its **Result** in its note and finishes. The next subtask starts. When the last one finishes, the parent chat wakes up, joins the results and finishes too.
 4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it; the chat then moves to the trash.
@@ -205,7 +206,7 @@ Turn `auto_retire` off to keep finished chats where they are. Every action is lo
 | "a subtask is already running" | Only one runs at a time. Finish it first, or open it with Go to chat |
 | "no Result" when finishing | Write the Result section in the note, then finish again |
 | A chat was deleted by mistake | See [Trash and restore](#trash-and-restore) |
-| Notes show up in `git status` | Add `session-flow-note/` to `.gitignore` (`flow new` does this for new jobs) |
+| Notes show up in `git status` | Add `.session-flow-note/` to `.gitignore` (`flow new` does this for new jobs) |
 
 Testing without opening chats: `FLOW_DRY=1` prints what would happen; `FLOW_MANUAL=1` acts as in the desktop app.
 

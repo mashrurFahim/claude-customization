@@ -77,7 +77,7 @@ Fix rounds: at most 2 for builder or designer after a FAIL, and 1 after review f
 
 ## Loop
 0. **Start:**
-   - Read `CLAUDE.md`, `session-flow-note/INDEX.md`, PLAN.md and `specs/06-build-workflow.md`.
+   - Read `CLAUDE.md`, `.session-flow-note/INDEX.md`, PLAN.md and `specs/06-build-workflow.md`.
    - The working tree must be clean; if it isn't, ask the user.
    - Create the phase branch `phase/<n>-<topic>` from the main branch. "Continue building" reuses the existing phase branch.
 1. **Ready check:**

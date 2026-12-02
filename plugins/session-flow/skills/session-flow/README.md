@@ -3,7 +3,7 @@
 **One fixed order for every session: one job per session, one step at a time, one note per job.**
 
 ## What it is
-A Claude Code plugin (a skill, a small script `flow.py`, a Stop hook, a band of buttons and a job tree pane) that runs each job as a tree of sessions. Each job gets a folder of notes at `<project>/session-flow-note/<job>/NOTE.md`. A job that splits gets subtasks, each in its own new session, run one after another, never in parallel. A parent session waits until all its subtasks are done, then rolls up their results. Finished sessions are retired (their chats go to a 7-day trash), so no sessions are left over. You only deal with the notes.
+A Claude Code plugin (a skill, a small script `flow.py`, a Stop hook, a band of buttons and a job tree pane) that runs each job as a tree of sessions. Each job gets a folder of notes at `<project>/.session-flow-note/<job>/NOTE.md`. A job that splits gets subtasks, each in its own new session, run one after another, never in parallel. A parent session waits until all its subtasks are done, then rolls up their results. Finished sessions are retired (their chats go to a 7-day trash), so no sessions are left over. You only deal with the notes.
 
 ## Who it's for
 - Anyone who loses track of open sessions, or can't tell whether a job is done.

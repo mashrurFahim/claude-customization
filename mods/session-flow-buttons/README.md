@@ -2,9 +2,9 @@
 
 > **Replaced by the [session-flow plugin](../../plugins/session-flow).** It has this band (portable, with no `pbcopy`, `uuidgen` or iTerm2-only launcher), the session-flow skill and its Stop hook in one install:
 > ```
-> /plugin install session-flow@claude-customization
+> /plugin install session-flow@customize-claude
 > ```
-> Then uninstall this one (`/plugin uninstall session-flow-buttons@claude-customization`) so the band is not shown twice. This plugin stays in the marketplace for existing installs and gets no more changes.
+> Then uninstall this one (`/plugin uninstall session-flow-buttons@customize-claude`) so the band is not shown twice. This plugin stays in the marketplace for existing installs and gets no more changes.
 
 A Claude Code mod for the [session-flow](../../docs/session-flow.md) skill.
 
@@ -16,7 +16,7 @@ When `flow.py` can't do a step by itself (in the desktop app, or when iTerm2 can
 
 ## Install
 ```
-/plugin marketplace add mashrurFahim/claude-customization
-/plugin install session-flow-buttons@claude-customization
+/plugin marketplace add mashrurFahim/customize-claude
+/plugin install session-flow-buttons@customize-claude
 ```
 macOS only for now (`open`, `pbcopy`, iTerm2).

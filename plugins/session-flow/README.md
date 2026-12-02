@@ -6,7 +6,8 @@ A Claude Code plugin that runs every job the same way: one job per chat, one ste
 - A job that needs several steps splits into subtasks. Each subtask runs in its own new chat, one after another, never in parallel.
 - A parent chat waits until its subtasks are done, then rolls up their results. In the end, the root note holds the whole job.
 - When a chat gets long (250K tokens by default), it writes a handoff and a fresh chat takes over the same note.
-- Finished chats go to a trash (kept 7 days), so old chats don't pile up. You only deal with the notes.
+- Every job has a type, like a Git commit: feature, fix or improvement. Its chats are named `feat: <name>`, `fix: <name>` or `improve: <name>`, so they are easy to tell apart.
+- Finished chats are kept, so you can resume any of them later. Only you remove them.
 
 It works in the terminal (`claude` CLI) and in the Claude desktop app.
 
@@ -24,7 +25,7 @@ In Claude Code:
 Answer the install questions (all have defaults; see [Settings](#settings)), then start a new chat. The plugin brings:
 
 - the **session-flow skill** and its script, `flow.py`;
-- the **Stop hook** that hands a long chat off to a fresh one;
+- the **Stop hook** that hands a long chat off to a fresh one, and the **title hooks** that name each chat `feat:`, `fix:` or `improve: <name>`;
 - the **band** above the prompt, with a button for any step the plugin can't do by itself;
 - the **job tree pane** (`/flow-tree`), with every job of the project.
 
@@ -45,12 +46,18 @@ No band and no pane, but the notes, subtasks, handoffs and terminal tabs all wor
    git clone https://github.com/mashrurFahim/customize-claude
    cp -R customize-claude/plugins/session-flow/skills/session-flow ~/.claude/skills/
    ```
-2. Add the Stop hook to `~/.claude/settings.json` (merge it into any `hooks` you already have):
+2. Add the Stop hook and the title hooks to `~/.claude/settings.json` (merge them into any `hooks` you already have):
    ```json
    {
      "hooks": {
        "Stop": [{ "hooks": [{ "type": "command",
          "command": "python3 \"$HOME/.claude/skills/session-flow/scripts/flow.py\" hook-stop",
+         "timeout": 10 }] }],
+       "SessionStart": [{ "hooks": [{ "type": "command",
+         "command": "python3 \"$HOME/.claude/skills/session-flow/scripts/flow.py\" hook-title",
+         "timeout": 10 }] }],
+       "UserPromptSubmit": [{ "hooks": [{ "type": "command",
+         "command": "python3 \"$HOME/.claude/skills/session-flow/scripts/flow.py\" hook-title",
          "timeout": 10 }] }]
      }
    }
@@ -70,10 +77,10 @@ Install only one of the two. If both are installed, `flow doctor` warns that the
 1. Open Claude Code in a project folder and say what you want, for example:
    > Start a new job: add a dark mode to the settings page. Use session-flow.
 
-   Claude creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it.
+   Claude asks whether it is a feature, a fix or an improvement, then creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it, in a chat named `feat: Add dark mode`.
 2. If the job has several real parts, Claude splits it: it adds subtasks (`1-theme-tokens`, `2-settings-toggle`, …), and this chat waits. The first subtask opens in a new chat by itself (a new terminal tab), or, in the desktop app, the band shows **Start next session**.
 3. Each subtask chat does its part, writes its **Result** in its note and finishes. The next subtask starts. When the last one finishes, the parent chat wakes up, joins the results and finishes too.
-4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it; the chat then moves to the trash.
+4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it when you like; the chat is kept, and `claude --resume` finds it later.
 5. Read the root note: its Result sums up the whole job.
 
 Other things to say: "split this up", "add a fix for …" (becomes the next subtask), "we're done" or "wrap up" (finish). Or type `/session-flow`.
@@ -143,7 +150,6 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 | Account separation | `separation.enabled` | off |
 | Protected folders (comma-separated) | `separation.protected` | none |
 | Terminal opener | `opener` | `auto` |
-| Auto-retire finished chats | `auto_retire` | on |
 | Trash days | `trash_days` | `7` |
 | Token limit (thousands) | `token_limit` | `250` (250K tokens) |
 | Job tree pane | (plugin only) | `auto` |
@@ -159,7 +165,7 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 | `opener` | `"auto"` | `auto`, `iterm`, `terminal`, `tmux` or `print` |
 | `iterm_profile` | `""` | iTerm2 profile for new tabs (empty: default). Use one that doesn't start `claude` by itself |
 | `launcher` | `""` | your own opener script (advanced; see SKILL.md) |
-| `auto_retire` | `true` | a finished chat goes to the trash once it exits |
+| `auto_retire` | `false` | no longer used: finished chats are always kept (accepted so old configs stay valid) |
 | `trash_days` | `7` | days a chat stays in the trash |
 | `roots` | `[]` | note folders `flow tree --json` shows by default (globs allowed) |
 | `project_folders` | `[]` | parent folders whose subfolders are each a project (for the job tree pane) |
@@ -184,11 +190,11 @@ flow.py config separation '{"enabled": true, "protected": ["~/work/client"]}'
 
 ## Trash and restore
 
-A finished chat is retired: once it exits, its history file moves to `~/.claude/session-flow/trash/<date>/<project folder>/`. After `trash_days` days it is deleted for good. The note keeps the Result either way.
+A finished chat is kept where it is, so `claude --resume` (or the desktop app) finds it later. Only a chat that handed off at the token limit (`flow relay`), or one you asked to delete (`flow retire`), is retired: once it exits, its history file moves to `~/.claude/session-flow/trash/<date>/<project folder>/`. After `trash_days` days it is deleted for good. The note keeps everything either way.
 
 To bring a chat back, move its `.jsonl` file from the trash back to `~/.claude/projects/<the same project folder>/`, then `claude --resume` in that project finds it.
 
-Turn `auto_retire` off to keep finished chats where they are. Every action is logged in `~/.claude/session-flow/flow.log`.
+Every action is logged in `~/.claude/session-flow/flow.log`.
 
 ## flow doctor
 

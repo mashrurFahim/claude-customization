@@ -29,7 +29,7 @@ Decide the mode first:
 - If the build will use the **sessions** run style, ask the user, in one line, to trust the new folder once, because background sessions won't start in an untrusted folder: open a terminal, run `cd "<folder>" && claude`, accept the trust prompt, then exit. Ask this at the end of planning, together with the build-mode offer, so it doesn't interrupt the interview.
 
 ### 1b. Existing: look before asking
-Read these if present: `CLAUDE.md`, `session-flow-note/INDEX.md`, `README*`, manifests, `.gitignore`, and any `specs/`. Note:
+Read these if present: `CLAUDE.md`, `.session-flow-note/INDEX.md`, `README*`, manifests, `.gitignore`, and any `specs/`. Note:
 - the stack and its run, build and test commands
 - the folder layout and git state
 - secrets that are committed or not ignored
@@ -115,7 +115,7 @@ Show a short summary of what you will write and ask for one confirmation. Then w
   - points to `specs/` and says to read `06-build-workflow.md` before coding
   - lists the commands, the "how to work here" rules and the never-do rules
   - says that docs live in the repo and the specs are the source of truth, so update a spec in the same PR as any behaviour change
-- The prep session's own `session-flow` note (`session-flow-note/<job>/NOTE.md`) records this prep; there is no separate board.
+- The prep session's own `session-flow` note (`.session-flow-note/<job>/NOTE.md`) records this prep; there is no separate board.
 - `.claude/sessions/PLAN.md`: ordered build phases. Each task is written as a goal an agent can pursue alone: the goal, the spec sections it relies on, a "verify by" line (a test or command), and its risk tier. Phase 1 is evals plus a single agent with its first tools. Later phases add tools, guardrails, more agents only if needed, then rollout.
 
 Rules:

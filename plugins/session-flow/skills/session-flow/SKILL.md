@@ -1,6 +1,6 @@
 ---
 name: session-flow
-description: The one fixed, ordered way every session works. Each job gets its own session and a note at <project>/session-flow-note/<job>/NOTE.md. Subtasks run one at a time, in order, each in its own new session, and a parent session waits until all its subtasks are done. When a job splits, something new comes up, or a fix, revamp or sub-feature is needed, it becomes a subtask. At the token limit a session hands off to a fresh one. A finished session writes its result into its note and is retired (its chat goes to a trash, kept 7 days by default), and results roll up to the root note. Use at the start of any new job, when a message says "Run the session-flow skill", when work needs to split into steps, when a subtask or fix comes up, when any session's work is done (wrap up, close out, hand off, finish, or archive or delete a session), and when a hook says the chat hit the token limit; in any words, or /session-flow.
+description: The one fixed, ordered way every session works. Each job gets its own session and a note at <project>/.session-flow-note/<job>/NOTE.md. Subtasks run one at a time, in order, each in its own new session, and a parent session waits until all its subtasks are done. When a job splits, something new comes up, or a fix, revamp or sub-feature is needed, it becomes a subtask. At the token limit a session hands off to a fresh one. A finished session writes its result into its note and is retired (its chat goes to a trash, kept 7 days by default), and results roll up to the root note. Use at the start of any new job, when a message says "Run the session-flow skill", when work needs to split into steps, when a subtask or fix comes up, when any session's work is done (wrap up, close out, hand off, finish, or archive or delete a session), and when a hook says the chat hit the token limit; in any words, or /session-flow.
 ---
 
 # Session flow
@@ -46,8 +46,8 @@ Write for an agent that has never seen this chat: facts, paths, decisions and wh
 
 **A new job, with no note yet:**
 1. Find the project root: the git root of the folder the work is in, or that folder itself when it is not in git. (If the `project_folders` setting lists a parent folder, a direct subfolder of it is the project.) If the job belongs to another project, or is a different job from this chat's, say so in one line and suggest starting it in a new chat in the right folder (a chat-sorting skill such as `session-sort`, when installed, does this).
-2. `flow new "<project root>" "<job name, plain and readable>" --task "<the ask in the user's own words, and when it is done>"`. It prints the note path. This session is now the root. Notes are local to this machine: in a git repo, `flow new` adds `session-flow-note/` to the repo's `.gitignore` unless a rule already ignores it.
-3. If `<project>/session-flow-note/INDEX.md` shows open jobs, mention them in one line, so nothing is forgotten.
+2. `flow new "<project root>" "<job name, plain and readable>" --task "<the ask in the user's own words, and when it is done>"`. It prints the note path. This session is now the root. Notes are local to this machine: in a git repo, `flow new` adds `.session-flow-note/` to the repo's `.gitignore` unless a rule already ignores it.
+3. If `<project>/.session-flow-note/INDEX.md` shows open jobs, mention them in one line, so nothing is forgotten.
 
 ## 2. Work
 
@@ -109,10 +109,10 @@ flow.py works out by itself where the chat runs:
 | Command | What it does |
 |---|---|
 | `flow status <note or project>` | the tree with each step's status |
-| `flow index <project>` | rewrite `session-flow-note/INDEX.md` (open and done jobs) |
+| `flow index <project>` | rewrite `.session-flow-note/INDEX.md` (open and done jobs) |
 | `flow goto <note or session id> [--desktop]` | bring that chat's tab to the front, or resume it in a new tab. With `--desktop` (or when no tab can be used) it prints `OPEN claude://code/continue?session=local_<id>` when the desktop app knows the chat; otherwise it exits 3 with the `claude --resume` command |
 | `flow start <note> [--terminal \| --desktop]` | start a pending subtask by hand (the job tree pane's **Start chat**): only the next subtask of a waiting note, with no chat yet and no sibling running. Terminal: opens a tab. Otherwise it prints `STEP {json}` (folder, first message) and exits 3 |
-| `flow tree --json [<root> ...] [--cwd <dir>]` | every job as JSON for the job tree pane: notes nested, each with a verdict (`running`, `waiting`, `token-limit`, `finished`, `deleted`, `pending`) and its sessions oldest first (earlier ones `handover`). Roots are `session-flow-note` folders (globs allowed); with none, the `roots` setting, else the current folder's project. `--cwd <dir>` shows only the project `<dir>` belongs to: the git root (or `<dir>`), or, under a `project_folders` entry `P`, the subfolder `P/<name>` named `<P's name>/<name>` (or `P` itself, named `<P's name>`). No notes there gives an empty list. Bad notes are skipped |
+| `flow tree --json [<root> ...] [--cwd <dir>]` | every job as JSON for the job tree pane: notes nested, each with a verdict (`running`, `waiting`, `token-limit`, `finished`, `deleted`, `pending`) and its sessions oldest first (earlier ones `handover`). Roots are `.session-flow-note` folders (globs allowed); with none, the `roots` setting, else the current folder's project. `--cwd <dir>` shows only the project `<dir>` belongs to: the git root (or `<dir>`), or, under a `project_folders` entry `P`, the subfolder `P/<name>` named `<P's name>/<name>` (or `P` itself, named `<P's name>`). No notes there gives an empty list. Bad notes are skipped |
 | `flow config [<key> [<value> \| --unset]]` | show all settings, show one, set one, or reset one (`separation.enabled` style keys work) |
 | `flow open-step <step id> [--session <id>]` | do a step the band shows (start or wake) with the terminal opener; the band's buttons call it. Exit 3 means it must be done by hand (the command is printed) |
 | `flow apply-userconfig '<json>'` | write the plugin's install answers into `config.json`: the first time only answers that differ from the defaults, later only answers that changed, so hand edits stay |
@@ -140,7 +140,7 @@ All settings live in `<config dir>/session-flow/config.json`; a missing file or 
 | `launcher` | `""` | optional external opener script (`<script> open <folder> <prompt file> <session id> <parent id> <title>` prints a tab id; exit 3 means "manual step") |
 | `auto_retire` | `true` | a finished chat goes to the trash once it exits |
 | `trash_days` | `7` | days a retired chat stays in the trash |
-| `roots` | `[]` | `session-flow-note` folders `tree --json` shows with no arguments (globs allowed) |
+| `roots` | `[]` | `.session-flow-note` folders `tree --json` shows with no arguments (globs allowed) |
 | `project_folders` | `[]` | parent folders whose direct subfolders are projects (for `tree --cwd`) |
 
 Example for someone who keeps company work in the desktop app:
@@ -160,7 +160,7 @@ The Stop hook (the session-flow plugin installs it; by hand, once per machine, i
 "Stop": [{ "hooks": [{ "type": "command", "command": "python3 \"/path/to/session-flow/scripts/flow.py\" hook-stop", "timeout": 10 }] }]
 ```
 
-`FLOW_DRY=1` prints actions without opening, waking or retiring sessions; `FLOW_MANUAL=1` acts as in the desktop app. `scripts/test_flow.sh` checks the order rules, settings, openers, the lock and `doctor` without opening any chats. Notes are written atomically under a lock (`session-flow-note/.flow.lock`), so two flow commands never overwrite each other.
+`FLOW_DRY=1` prints actions without opening, waking or retiring sessions; `FLOW_MANUAL=1` acts as in the desktop app. `scripts/test_flow.sh` checks the order rules, settings, openers, the lock and `doctor` without opening any chats. Notes are written atomically under a lock (`.session-flow-note/.flow.lock`), so two flow commands never overwrite each other.
 
 Platforms: macOS (terminal and desktop app), Linux and WSL (terminal with tmux or the print opener; Python 3.8+, no other tools needed). Native Windows works with manual steps only and is untested.
 

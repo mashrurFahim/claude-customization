@@ -35,7 +35,7 @@ A=$($FLOW new "$T/proj" "Fix login bug" --task "Find and fix the login bug.")
 [ -f "$A" ] && ok "new: root note created" || bad "new: root note created"
 [ "$(st "$A")" = working ] && ok "new: root is working" || bad "new: root is working"
 has "$A" "session: $CLAUDE_CODE_SESSION_ID" "new: root claimed by this session"
-has "$T/proj/session-flow-note/INDEX.md" "Fix login bug" "index lists the job"
+has "$T/proj/.session-flow-note/INDEX.md" "Fix login bug" "index lists the job"
 
 $FLOW split "$A" >/dev/null 2>&1 && bad "split refused with no subtasks" || ok "split refused with no subtasks"
 
@@ -103,7 +103,7 @@ has "$A" "### 1 Find cause" "root has A1 roll-up"
 has "$A" "### 2 Patch and test" "root has A2 roll-up"
 fill "$A" Result "Login bug fixed."
 $FLOW finish "$A" | grep -q "JOB COMPLETE" && ok "root finish: job complete" || bad "root finish: job complete"
-grep -A1 "## Done" "$T/proj/session-flow-note/INDEX.md" | grep -q "Fix login bug" && ok "index moves job to Done" || bad "index moves job to Done"
+grep -A1 "## Done" "$T/proj/.session-flow-note/INDEX.md" | grep -q "Fix login bug" && ok "index moves job to Done" || bad "index moves job to Done"
 
 # Token hook.
 TR="$T/chat.jsonl"
@@ -155,11 +155,11 @@ has "$RL" "^handovers: 56565656-0000-0000-0000-000000000001,56565656-0000-0000-0
 # tree --json: verdicts, handover chain, counts; bad notes skipped.
 sub "$C" '^handovers:.*' 'handovers: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 D=$(CLAUDE_CODE_SESSION_ID=dddddddd-dddd-dddd-dddd-dddddddddddd $FLOW new "$T/proj" "Deleted job")
-mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x" "$T/proj/session-flow-note/broken" "$T/p2/session-flow-note"
+mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x" "$T/proj/.session-flow-note/broken" "$T/p2/.session-flow-note"
 touch "$CLAUDE_CONFIG_DIR/session-flow/trash/2026-01-01/x/dddddddd-dddd-dddd-dddd-dddddddddddd.jsonl"
-echo "no front matter" > "$T/proj/session-flow-note/broken/NOTE.md"
+echo "no front matter" > "$T/proj/.session-flow-note/broken/NOTE.md"
 J="$T/tree.json"
-$FLOW tree --json "$T/*/session-flow-note" > "$J" && ok "tree: runs" || bad "tree: runs"
+$FLOW tree --json "$T/*/.session-flow-note" > "$J" && ok "tree: runs" || bad "tree: runs"
 tq() { python3 - "$J" "$1" <<'PY2'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -175,7 +175,7 @@ PY2
 [ "$(tq 'jobs["Deleted job"]["verdict"]')" = deleted ] && ok "tree: deleted (chat in trash, not done)" || bad "tree: deleted"
 [ "$(tq '"broken" in str(d)')" = False ] && ok "tree: bad note skipped" || bad "tree: bad note skipped"
 E=$(CLAUDE_CODE_SESSION_ID=eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee $FLOW new "$T/p2" "Live job")
-$FLOW tree --json "$T/p2/session-flow-note" > "$J"
+$FLOW tree --json "$T/p2/.session-flow-note" > "$J"
 [ "$(tq 'jobs["Live job"]["verdict"]')" = running ] && ok "tree: running verdict" || bad "tree: running verdict"
 [ "$(tq 'd["projects"][0]["name"]')" = p2 ] && ok "tree: project name from folder" || bad "tree: project name from folder"
 
@@ -197,21 +197,21 @@ cw() { $FLOW tree --json --cwd "$1" > "$J"; tq '[(p["name"], [j["name"] for j in
 $FLOW config project_folders --unset >/dev/null
 [ "$(cw "$W/Personal/proj-a/src")" = "[]" ] && ok "tree --cwd: without project_folders, uses the folder (no git)" || bad "tree --cwd: no project_folders: $(cw "$W/Personal/proj-a/src")"
 
-# .gitignore: notes are local, so a git project ignores session-flow-note/ by itself.
+# .gitignore: notes are local, so a git project ignores .session-flow-note/ by itself.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 [ -e "$T/proj/.gitignore" ] && bad "gitignore: none outside git" || ok "gitignore: none outside git"
 G="$T/g"; mkdir -p "$G"; git -C "$G" init -q; printf 'node_modules' > "$G/.gitignore"
 $FLOW new "$G" "Git job" >/dev/null
-git -C "$G" check-ignore -q session-flow-note/x && ok "gitignore: notes ignored in git repo" || bad "gitignore: notes ignored in git repo"
+git -C "$G" check-ignore -q .session-flow-note/x && ok "gitignore: notes ignored in git repo" || bad "gitignore: notes ignored in git repo"
 has "$G/.gitignore" "^node_modules$" "gitignore: existing last line kept intact"
 $FLOW new "$G" "Git job two" >/dev/null
-[ "$(grep -c '^session-flow-note/$' "$G/.gitignore")" = 1 ] && ok "gitignore: line added once" || bad "gitignore: line added once"
-[ -z "$(git -C "$G" status --porcelain --untracked-files=all | grep session-flow-note)" ] && ok "gitignore: git status shows no notes" || bad "gitignore: git status shows no notes"
-H="$T/h"; mkdir -p "$H"; git -C "$H" init -q; echo "session-flow-note/" >> "$H/.git/info/exclude"
+[ "$(grep -c '^\.session-flow-note/$' "$G/.gitignore")" = 1 ] && ok "gitignore: line added once" || bad "gitignore: line added once"
+[ -z "$(git -C "$G" status --porcelain --untracked-files=all | grep .session-flow-note)" ] && ok "gitignore: git status shows no notes" || bad "gitignore: git status shows no notes"
+H="$T/h"; mkdir -p "$H"; git -C "$H" init -q; echo ".session-flow-note/" >> "$H/.git/info/exclude"
 $FLOW new "$H" "Excluded job" >/dev/null
 [ -e "$H/.gitignore" ] && bad "gitignore: skipped when already excluded" || ok "gitignore: skipped when already excluded"
 mkdir -p "$G/sub"; $FLOW new "$G/sub" "Sub job" >/dev/null
-git -C "$G" check-ignore -q sub/session-flow-note/x && ok "gitignore: subfolder project ignored" || bad "gitignore: subfolder project ignored"
+git -C "$G" check-ignore -q sub/.session-flow-note/x && ok "gitignore: subfolder project ignored" || bad "gitignore: subfolder project ignored"
 
 # ---------- settings ----------
 CF="$CLAUDE_CONFIG_DIR/session-flow/config.json"
@@ -309,7 +309,7 @@ $FLOW config auto_retire --unset >/dev/null
 NR="$T/allnotes"; mkdir -p "$NR" "$T/nr"
 $FLOW config note_root "$NR" >/dev/null
 X=$(CLAUDE_CODE_SESSION_ID=17171717-1717-1717-1717-171717171717 $FLOW new "$T/nr" "Fixed root job")
-case "$X" in */allnotes/session-flow-note/fixed-root-job/NOTE.md) ok "note_root: a fixed folder holds the notes";; *) bad "note_root fixed: $X";; esac
+case "$X" in */allnotes/.session-flow-note/fixed-root-job/NOTE.md) ok "note_root: a fixed folder holds the notes";; *) bad "note_root fixed: $X";; esac
 has "$X" "^folder: $T/nr$" "note_root: the note keeps the work folder"
 echo '{"type":"assistant","message":{"usage":{"input_tokens":999999}}}' > "$TR"
 echo "{\"session_id\":\"17171717-1717-1717-1717-171717171717\",\"transcript_path\":\"$TR\",\"cwd\":\"$T/nr\"}" | $FLOW hook-stop | grep -q "relay" && ok "note_root: hook finds the note there" || bad "note_root: hook"
@@ -357,9 +357,9 @@ mkdir -p "$SB/home/.claude/session-flow"; echo '{bad' > "$SB/home/.claude/sessio
 out=$(dr); [ $? = 1 ] && echo "$out" | grep -q "FAIL  config.json" && ok "doctor: a broken config.json is a problem" || bad "doctor broken: $out"
 echo '{"opener": "tmux"}' > "$SB/home/.claude/session-flow/config.json"
 out=$(dr PATH=/usr/bin:/bin); echo "$out" | grep -q "opener: tmux" && ok "doctor: checks the opener" || bad "doctor opener: $out"
-rm -rf "$SB/home/.claude/session-flow"; mkdir -p "$SB/repo/session-flow-note"
+rm -rf "$SB/home/.claude/session-flow"; mkdir -p "$SB/repo/.session-flow-note"
 out=$(dr); echo "$out" | grep -q "not gitignored" && ok "doctor: notes not gitignored is flagged" || bad "doctor gitignore: $out"
-echo 'session-flow-note/' > "$SB/repo/.gitignore"
+echo '.session-flow-note/' > "$SB/repo/.gitignore"
 out=$(dr); echo "$out" | grep -q "notes are gitignored" && ok "doctor: gitignored notes ok" || bad "doctor gitignored: $out"
 out=$(CLAUDE_CONFIG_DIR="$SB/alt" dr CLAUDE_CONFIG_DIR="$SB/alt"); echo "$out" | grep -q "$SB/alt/session-flow" && ok "doctor: honours CLAUDE_CONFIG_DIR" || bad "doctor CLAUDE_CONFIG_DIR: $out"
 
@@ -441,5 +441,17 @@ if [ -f "$PJ" ]; then
   resolved=$(echo "$cmd" | sed "s#\${CLAUDE_PLUGIN_ROOT}#$root#")
   echo "$resolved" | grep -q "$root/skills/session-flow/scripts/flow.py\" hook-stop" && [ -f "$root/skills/session-flow/scripts/flow.py" ] && ok "plugin: Stop hook path resolves to flow.py" || bad "plugin hook: $resolved"
 fi
+
+# Hidden folder and old-name migration (1.1.0).
+has "$T/proj/.session-flow-note/INDEX.md" "^# Session flow: proj$" "index: title names the project"
+M="$T/mig"; mkdir -p "$M"; git -C "$M" init -q; printf 'node_modules\nsession-flow-note/\n' > "$M/.gitignore"
+MN=$(CLAUDE_CODE_SESSION_ID=30303030-3030-3030-3030-303030303030 $FLOW new "$M" "Old job")
+mv "$M/.session-flow-note" "$M/session-flow-note"
+OLDP="$M/session-flow-note/old-job/NOTE.md"
+$FLOW status "$M" | grep -q "Old job" && ok "migrate: status finds an old folder" || bad "migrate: status"
+[ -d "$M/.session-flow-note" ] && [ ! -e "$M/session-flow-note" ] && ok "migrate: old folder moved to the hidden one" || bad "migrate: folder not moved"
+has "$M/.gitignore" "^\.session-flow-note/$" "migrate: gitignore line renamed"
+[ "$(grep -c 'session-flow-note' "$M/.gitignore")" = 1 ] && ok "migrate: no second gitignore line" || bad "migrate: gitignore lines: $(cat "$M/.gitignore")"
+$FLOW add "$OLDP" "Child via old path" >/dev/null && [ -f "$M/.session-flow-note/old-job/1-child-via-old-path/NOTE.md" ] && ok "migrate: an old note path still works" || bad "migrate: old note path"
 
 echo; echo "$pass passed, $fail failed"; rm -rf "$T"; [ $fail -eq 0 ]

@@ -196,6 +196,6 @@ The main session is the **tech lead**. It talks to the user, assigns tasks, and 
 - Reviews: the `code-review` skill and the `security-review` skill, scaled by risk
 
 Every agent file lists what it can decide alone, what it must ask about, what it must always do, what it must never do, and its budget.
-Shared ground: specs/ (the source of truth), .claude/sessions/PLAN.md (the task board), session-flow-note/ (one note per job; INDEX.md lists them), DESIGN.md (the UI system), and git branches and PRs (where the work comes together).
+Shared ground: specs/ (the source of truth), .claude/sessions/PLAN.md (the task board), .session-flow-note/ (one note per job; INDEX.md lists them), DESIGN.md (the UI system), and git branches and PRs (where the work comes together).
 To build, say "build Phase N", "continue building" or "build everything".
 ```

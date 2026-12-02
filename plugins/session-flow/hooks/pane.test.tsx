@@ -6,9 +6,9 @@ import type { TestBody } from 'claude-code/testing'
 
 const SID = '11111111-2222-3333-4444-555555555555'
 const OTHER = '99999999-8888-7777-6666-555555555555'
-const ROOT = '/home/u/proj/session-flow-note/job/NOTE.md'
-const RUNNING = '/home/u/proj/session-flow-note/job/1-build/NOTE.md'
-const NEXT = '/home/u/proj/session-flow-note/job/2-docs/NOTE.md'
+const ROOT = '/home/u/proj/.session-flow-note/job/NOTE.md'
+const RUNNING = '/home/u/proj/.session-flow-note/job/1-build/NOTE.md'
+const NEXT = '/home/u/proj/.session-flow-note/job/2-docs/NOTE.md'
 
 const node = (o: Record<string, unknown>) => ({
   label: '', folder: '/home/u/proj', status: 'pending', verdict: 'pending', waitingOn: 0,

@@ -4,7 +4,7 @@
 Every "what runs next" decision is made here, never by Claude, so the order is always the same.
 
   flow.py new <project-root> <job name> [--task TEXT]
-        Start a job: <project>/session-flow-note/<job>/NOTE.md. Prints the note path.
+        Start a job: <project>/.session-flow-note/<job>/NOTE.md. Prints the note path.
   flow.py claim <note>
         The running session takes this note (records its session id and terminal tab).
   flow.py add <note> <subtask name> [--task TEXT]
@@ -35,11 +35,11 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
   flow.py status <note | project-root>
         Show the tree with each note's status.
   flow.py tree --json [<root> ...] [--cwd <dir>] [--pretty]
-        Print every job under the roots (session-flow-note folders, globs allowed) as JSON,
+        Print every job under the roots (.session-flow-note folders, globs allowed) as JSON,
         with a verdict per note and per session. With no roots: config "roots", else the
         current folder's project. --cwd <dir> shows only the project <dir> belongs to.
   flow.py index <project-root>
-        Rewrite session-flow-note/INDEX.md.
+        Rewrite .session-flow-note/INDEX.md.
   flow.py config [<key> [<value> | --unset]]
         Show all settings, show one, set one (JSON or plain text), or reset one to default.
   flow.py apply-userconfig '<json>'
@@ -88,7 +88,8 @@ REAP_QUEUE = os.path.join(STATE, "retire.tsv")
 MARKERS = os.path.join(STATE, "warned")
 PENDING = os.path.join(STATE, "pending")
 SETTINGS = os.path.join(STATE, "config.json")
-NOTES_DIR = "session-flow-note"
+NOTES_DIR = ".session-flow-note"     # hidden: notes are local working files
+OLD_NOTES_DIR = "session-flow-note"  # the name before 1.1.0; moved to NOTES_DIR on first use
 SELF = os.path.abspath(__file__)
 IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
@@ -152,7 +153,7 @@ DEFAULTS = {
     "launcher": "",               # optional external opener script (see SKILL.md)
     "auto_retire": True,          # finished chats go to the trash once they exit
     "trash_days": 7,
-    "roots": [],                  # session-flow-note folders for `tree --json` (globs allowed)
+    "roots": [],                  # .session-flow-note folders for `tree --json` (globs allowed)
     "project_folders": [],        # parent folders whose direct subfolders are projects
 }
 CONFIG_HELP = {
@@ -165,7 +166,7 @@ CONFIG_HELP = {
     "launcher": "path to an external opener script (open/focus interface); empty = built in",
     "auto_retire": "move a finished chat to the trash once it exits",
     "trash_days": "days a retired chat stays in the trash",
-    "roots": 'session-flow-note folders shown by tree --json, e.g. ["~/code/*/session-flow-note"]',
+    "roots": '.session-flow-note folders shown by tree --json, e.g. ["~/code/*/.session-flow-note"]',
     "project_folders": 'folders whose subfolders are projects, e.g. ["~/Work/Personal"]',
 }
 _CFG = None
@@ -315,11 +316,11 @@ def file_lock(path):
 
 
 def notes_lock(path):
-    """The lock for every note in one project's session-flow-note folder."""
+    """The lock for every note in one project's .session-flow-note folder."""
     p = os.path.abspath(path)
     d = p if os.path.isdir(p) else os.path.dirname(p)
     while True:
-        if os.path.basename(d) == NOTES_DIR:
+        if os.path.basename(d) in (NOTES_DIR, OLD_NOTES_DIR):
             return file_lock(os.path.join(d, ".flow.lock"))
         up = os.path.dirname(d)
         if up == d:
@@ -329,11 +330,38 @@ def notes_lock(path):
     return file_lock(os.path.join(base, ".flow.lock"))
 
 
+def notes_dir(project):
+    """<project>/.session-flow-note, after moving an old session-flow-note/ there."""
+    project = os.path.abspath(project)
+    new, old = os.path.join(project, NOTES_DIR), os.path.join(project, OLD_NOTES_DIR)
+    if os.path.isdir(old) and not os.path.lexists(new):
+        try:
+            os.rename(old, new)
+            log(f"migrate: moved {old} to {new}")
+            retarget_gitignore(project)
+        except OSError as e:
+            log(f"migrate: could not move {old}: {e}")
+            return old
+    return new
+
+
+def new_note_path(path):
+    """A path inside an old session-flow-note/ folder, moved to its .session-flow-note/ place."""
+    parts = os.path.abspath(path).split(os.sep)
+    if OLD_NOTES_DIR not in parts:
+        return path
+    i = len(parts) - 1 - parts[::-1].index(OLD_NOTES_DIR)
+    base = notes_dir(os.sep.join(parts[:i]) or os.sep)
+    return os.path.join(base, *parts[i + 1:])
+
+
 # ---------- notes ----------
 
 class Note:
     def __init__(self, path):
         path = os.path.abspath(path)
+        if not os.path.exists(path):
+            path = new_note_path(path)
         if os.path.isdir(path):
             path = os.path.join(path, "NOTE.md")
         if not os.path.isfile(path):
@@ -456,7 +484,7 @@ def project_root(cwd):
 
 
 def notes_home(folder):
-    """The folder whose session-flow-note/ holds the notes for work in <folder> (note_root)."""
+    """The folder whose .session-flow-note/ holds the notes for work in <folder> (note_root)."""
     nr = cfg()["note_root"] or "git"
     if nr == "git":
         return project_root(folder)
@@ -466,7 +494,7 @@ def notes_home(folder):
 
 
 def note_bases(cwd):
-    """Every session-flow-note folder a chat in <cwd> may own a note in, nearest first."""
+    """Every .session-flow-note folder a chat in <cwd> may own a note in, nearest first."""
     out = []
     cands = [notes_home(cwd), cwd_project(cwd)[0]]
     d = expand(cwd)
@@ -477,7 +505,7 @@ def note_bases(cwd):
             break
         d = up
     for c in cands:
-        b = os.path.join(c, NOTES_DIR)
+        b = notes_dir(c)
         if os.path.isdir(b) and b not in out:
             out.append(b)
     return out
@@ -501,14 +529,47 @@ def find_note_for_session(cwd, sid):
     return None
 
 
+def retarget_gitignore(project):
+    """After a move: a .gitignore line 'session-flow-note/' becomes '.session-flow-note/'."""
+    try:
+        top = git_root(project)
+        if not top:
+            return
+        gi = os.path.join(top, ".gitignore")
+        if not os.path.exists(gi):
+            return
+        rel = os.path.relpath(os.path.realpath(project), os.path.realpath(top)).replace(os.sep, "/")
+        pre = "" if rel == "." else rel + "/"
+        olds = {pre + OLD_NOTES_DIR + "/", "/" + pre + OLD_NOTES_DIR + "/"}
+        lines = open(gi).read().split("\n")
+        news = {s.replace(OLD_NOTES_DIR + "/", NOTES_DIR + "/") for s in olds}
+        have_new = any(line.strip() in news for line in lines)
+        out, changed = [], False
+        for line in lines:
+            if line.strip() in olds:
+                changed = True
+                if have_new:
+                    continue
+                line = line.replace(OLD_NOTES_DIR + "/", NOTES_DIR + "/")
+                have_new = True
+            out.append(line)
+        lines = out
+        if changed:
+            write_atomic(gi, "\n".join(lines))
+            log(f"gitignore: renamed the notes line in {gi}")
+    except Exception:
+        pass
+
+
 def ensure_gitignored(project):
-    """Notes are local to this machine: add session-flow-note/ to the repo's .gitignore.
+    """Notes are local to this machine: add .session-flow-note/ to the repo's .gitignore.
     Only inside a git work tree; does nothing when a rule (any .gitignore, global
     excludes or .git/info/exclude) already ignores the folder."""
     try:
         top = git_root(project)
         if not top:
             return
+        retarget_gitignore(project)
         r = subprocess.run(["git", "-C", project, "check-ignore", "-q", "--no-index",
                             NOTES_DIR + "/"], capture_output=True, timeout=5)
         if r.returncode == 0:
@@ -530,7 +591,7 @@ def ensure_gitignored(project):
 # ---------- index ----------
 
 def write_index(project):
-    base = os.path.join(project, NOTES_DIR)
+    base = notes_dir(project)
     if not os.path.isdir(base):
         return
     open_jobs, done_jobs = [], []
@@ -547,7 +608,8 @@ def write_index(project):
         else:
             pos = where.label() or "root"
             open_jobs.append(line + f", now at {pos} {where.name} ({where['status']})")
-    text = ("# Session flow\n\nOne line per job. Open a job's NOTE.md for everything about it.\n\n"
+    title = os.path.basename(os.path.abspath(project)) or project
+    text = (f"# Session flow: {title}\n\nOne line per job. Open a job's NOTE.md for everything about it.\n\n"
             "## Open\n" + ("\n".join(open_jobs) or "Nothing open.") +
             "\n\n## Done\n" + ("\n".join(done_jobs) or "Nothing yet.") + "\n")
     write_atomic(os.path.join(base, "INDEX.md"), text)
@@ -1295,7 +1357,7 @@ def cmd_new(args):
     nr = cfg()["note_root"]
     project = folder if nr in ("git", "folder", "") else notes_home(folder)
     os.makedirs(project, exist_ok=True)
-    base = os.path.join(project, NOTES_DIR)
+    base = notes_dir(project)
     os.makedirs(base, exist_ok=True)
     ensure_gitignored(project)
     with notes_lock(base):
@@ -1670,7 +1732,7 @@ def cmd_status(args):
     if os.path.isfile(p) or os.path.isfile(os.path.join(p, "NOTE.md")):
         tree(Note(p).root())
         return
-    base = os.path.join(p, NOTES_DIR)
+    base = notes_dir(p)
     if not os.path.isdir(base):
         print("no session-flow jobs here")
         return
@@ -1941,6 +2003,7 @@ def cmd_doctor(args):
     top = git_root(cwd)
     if top:
         home = notes_home(cwd)
+        notes_dir(home)
         r = subprocess.run(["git", "-C", home, "check-ignore", "-q", "--no-index", NOTES_DIR + "/"],
                            capture_output=True)
         if r.returncode == 0:
@@ -2075,9 +2138,15 @@ def build_tree(roots, labels=None):
     import glob
     trash = trashed_ids()
     projects, seen = [], set()
+    roots = list(roots)
+    for r in list(roots):
+        if os.path.basename(r.rstrip("/")) == OLD_NOTES_DIR:  # old setting: also the new name
+            roots.append(os.path.join(os.path.dirname(r.rstrip("/")), NOTES_DIR))
     for r in roots:
         for base in sorted(glob.glob(os.path.expanduser(r))):
             base = os.path.abspath(base)
+            if os.path.basename(base) == OLD_NOTES_DIR:
+                base = notes_dir(os.path.dirname(base))
             if base in seen or not os.path.isdir(base):
                 continue
             seen.add(base)
@@ -2115,7 +2184,7 @@ def cmd_tree(args):
     if cwd is not None:
         proj, label = cwd_project(cwd)
         # glob.escape: a folder name with [ or * must not act as a pattern.
-        data = build_tree([glob.escape(os.path.join(proj, NOTES_DIR))], {proj: label})
+        data = build_tree([glob.escape(notes_dir(proj))], {proj: label})
     else:
         data = build_tree(roots or cfg()["roots"])
     print(json.dumps(data, indent=1 if "--pretty" in args else None))

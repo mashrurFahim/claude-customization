@@ -17,14 +17,14 @@
   "userConfig": {
     "separation": {
       "type": "boolean",
-      "title": "Account separation",
-      "description": "Keep some folders out of the terminal: protected folders get manual steps only, never terminal tabs",
+      "title": "Desktop-only folders (never open terminal tabs)",
+      "description": "Keep some folders out of the terminal, for any reason (e.g. another account): the listed folders get manual or desktop steps only, never terminal tabs",
       "default": false
     },
     "protected_folders": {
       "type": "string",
-      "title": "Protected folders",
-      "description": "With account separation on: folders that never get terminal tabs, separated by commas (~ allowed)",
+      "title": "Desktop-only folder list",
+      "description": "With desktop-only folders on: folders that never get terminal tabs, separated by commas (~ allowed)",
       "default": ""
     },
     "opener": {

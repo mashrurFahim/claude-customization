@@ -176,7 +176,7 @@ CONFIG_HELP = {
     "token_limit": "context size, in thousands of tokens, at which a session hands off (250 = 250K)",
     "folder_limits": 'per-folder token limits in thousands, e.g. {"~/big-repo": 400}',
     "note_root": '"git" (default), "folder", or a fixed folder for all notes',
-    "separation": 'protected folders never get terminal tabs, e.g. {"enabled": true, "protected": ["~/Work/Company"]}',
+    "separation": 'desktop-only folders: the protected list never gets terminal tabs, e.g. {"enabled": true, "protected": ["~/Work/Company"]}',
     "opener": "how new sessions open in the terminal: auto, iterm, terminal, tmux or print",
     "iterm_profile": "iTerm2 profile name for new tabs (empty = default profile)",
     "launcher": "path to an external opener script (open/focus interface); empty = built in",
@@ -2142,10 +2142,10 @@ def cmd_doctor(args):
     if sep.get("enabled"):
         missing = [p for p in sep.get("protected", []) if not os.path.isdir(os.path.expanduser(p))]
         if missing:
-            warn(f"protected folders not found: {', '.join(missing)}")
-        ok(f"separation on: {len(sep.get('protected', []))} protected folder(s) get manual steps only")
+            warn(f"desktop-only folders not found: {', '.join(missing)}")
+        ok(f"desktop-only folders on: {len(sep.get('protected', []))} folder(s) get manual steps only, never terminal tabs")
     else:
-        ok("separation off")
+        ok("desktop-only folders off")
     for name, val in (("roots", cfg()["roots"]), ("project_folders", cfg()["project_folders"])):
         import glob
         gone = [r for r in val if not glob.glob(os.path.expanduser(r))]

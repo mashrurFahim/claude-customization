@@ -156,8 +156,8 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 
 | Question | Key | Default |
 |---|---|---|
-| Account separation | `separation.enabled` | off |
-| Protected folders (comma-separated) | `separation.protected` | none |
+| Desktop-only folders (never open terminal tabs) | `separation.enabled` | off |
+| Desktop-only folder list (comma-separated) | `separation.protected` | none |
 | Terminal opener | `opener` | `auto` |
 | Trash days | `trash_days` | `7` |
 | Token limit (thousands) | `token_limit` | `250` (250K tokens) |
@@ -170,7 +170,7 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 | `token_limit` | `250` | context size, in thousands of tokens, at which a chat hands off (`250` = 250K). A value of 10000 or more is read as raw tokens, so old configs keep working |
 | `folder_limits` | `{}` | a different limit in a folder, in thousands, e.g. `{"~/big-repo": 400}` |
 | `note_root` | `"git"` | where notes live: `git` (repo root, else the folder), `folder` (the chat's folder), or one fixed folder for all notes |
-| `separation` | `{"enabled": false, "protected": []}` | protected folders get manual steps only, never terminal tabs |
+| `separation` | `{"enabled": false, "protected": []}` | desktop-only folders: the folders listed under `protected` never get terminal tabs, only manual steps |
 | `opener` | `"auto"` | `auto`, `iterm`, `terminal`, `tmux` or `print` |
 | `iterm_profile` | `""` | iTerm2 profile for new tabs (empty: default). Use one that doesn't start `claude` by itself |
 | `launcher` | `""` | your own opener script (advanced; see SKILL.md) |
@@ -189,9 +189,9 @@ Example (`config.json`):
 }
 ```
 
-### Account separation (optional, off by default)
+### Desktop-only folders (optional, off by default)
 
-If you keep some folders for another account (for example, work done only in the desktop app), turn on **Account separation** and list those folders. flow.py then never opens terminal tabs for chats in them; you get manual steps (and band buttons) instead.
+Turn on **Desktop-only folders** and list the folders that should never get terminal tabs, for whatever reason (for example, work for another account that you do only in the desktop app). flow.py then never opens terminal tabs for chats in them; you get manual steps (and band buttons) instead. This setting was called **Account separation** before; its config key is still `separation`, so existing configs keep working.
 
 ```bash
 flow.py config separation '{"enabled": true, "protected": ["~/work/client"]}'
@@ -207,7 +207,7 @@ Every action is logged in `~/.claude/session-flow/flow.log`.
 
 ## flow doctor
 
-`flow.py doctor` checks Python, your settings, the Stop hook (missing or installed twice), the opener, protected folders, roots, whether notes are gitignored, and the desktop app. Each line is `ok`, `warn` or `FAIL`, with a fix. It exits 1 only on real problems.
+`flow.py doctor` checks Python, your settings, the Stop hook (missing or installed twice), the opener, desktop-only folders, roots, whether notes are gitignored, and the desktop app. Each line is `ok`, `warn` or `FAIL`, with a fix. It exits 1 only on real problems.
 
 ## Troubleshooting
 
@@ -215,7 +215,7 @@ Every action is logged in `~/.claude/session-flow/flow.log`.
 |---|---|
 | A long chat never hands off | `flow doctor`: the Stop hook is missing. Install the plugin, or add the hook by hand |
 | Hands off twice, or two bands | The plugin and a hand-made Stop hook (or the old `session-flow-buttons` plugin) are both installed. Remove one: `/plugin uninstall session-flow-buttons@customize-claude` |
-| No new tab opens; a command is printed | You're on the `print` opener (or Linux without tmux, or a protected folder). Run the printed command, or set `opener` |
+| No new tab opens; a command is printed | You're on the `print` opener (or Linux without tmux, or a desktop-only folder). Run the printed command, or set `opener` |
 | macOS: "not allowed to send Apple events" | System Settings → Privacy & Security → Automation: allow your terminal to control iTerm2 / Terminal |
 | New iTerm2 tab starts its own `claude` | Your iTerm2 profile runs `claude` on start. Set `iterm_profile` to a plain profile |
 | "a subtask is already running" | Only one runs at a time. Finish it first, or open it with Go to chat |

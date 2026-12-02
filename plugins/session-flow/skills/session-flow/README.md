@@ -44,7 +44,7 @@ flowchart TD
 - **Retiring:** a finished chat asks you to type `/exit`; its history then moves to the trash (`~/.claude/session-flow/trash/<date>/`), emptied after 7 days. Move a `.jsonl` back to `~/.claude/projects/<folder>/` to restore it.
 - **Desktop app:** opening, waking and deleting chats can't be scripted there, so `flow.py` saves a manual step. The plugin's band turns it into a button (**Start next session** opens a new chat with its first message filled in; the parent is woken by itself).
 - **Job tree pane:** `/flow-tree` shows every job of the project with its subtasks and their status, with **Go to chat**, **Start chat** and **Open note**.
-- **Account separation** (optional, off by default): listed folders never get terminal tabs, only manual steps.
+- **Desktop-only folders** (optional, off by default; config key `separation`): listed folders never get terminal tabs, only manual steps.
 
 ## Use it when you say
 - "Start a new job: …", or `/session-flow`

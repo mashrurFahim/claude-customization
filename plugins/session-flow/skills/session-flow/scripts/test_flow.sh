@@ -499,6 +499,66 @@ out=$(ht UserPromptSubmit 41414141-4141-4141-4141-414141414141 "$TY" "go on")
 echo "$out" | grep -q '"sessionTitle": "improve: Faster load"' && ok "hook-title: once on the first prompt of a chat that owns a note" || bad "hook-title once: $out"
 [ -z "$(ht SessionStart 43434343-4343-4343-4343-434343434343 "$TY" "")" ] && ok "hook-title: quiet for a chat with no note" || bad "hook-title no note"
 [ -z "$(echo 'not json' | $FLOW hook-title)" ] && ok "hook-title: bad input is ignored" || bad "hook-title bad input"
+# ---------- fixes and improvements as children of any session (1.2.0) ----------
+FX="$T/fixes"; mkdir -p "$FX"
+export CLAUDE_CODE_SESSION_ID=50505050-5050-5050-5050-505050505050
+R=$($FLOW new "$FX" "Search box" --type feature --task "Add a search box.")
+R1=$($FLOW add "$R" "Input field"); R2=$($FLOW add "$R" "Results list")
+$FLOW split "$R" >/dev/null
+# A fix on a running note: it waits, the fix runs, then the note is woken (as for any subtask).
+export CLAUDE_CODE_SESSION_ID=51515151-5151-5151-5151-515151515151
+$FLOW claim "$R1" >/dev/null
+R1F=$($FLOW add "$R1" "Input loses focus" --type fix --task "Keep focus after typing.")
+has "$R1F" "^type: fix$" "fix on a running note: type fix"
+out=$($FLOW split "$R1")
+echo "$out" | grep -q "DRY open (start): $R1F" && [ "$(st "$R1")" = waiting ] && ok "fix on a running note: it starts and the note waits" || bad "fix running split: $out"
+export CLAUDE_CODE_SESSION_ID=52525252-5252-5252-5252-525252525252
+$FLOW claim "$R1F" >/dev/null; fill "$R1F" Result "Focus kept."
+out=$($FLOW finish "$R1F")
+echo "$out" | grep -q "DRY wake: $R1" && ok "fix on a running note: its finish wakes the note" || bad "fix running wake: $out"
+has "$R1" "1.1 Input loses focus" "fix on a running note: result rolled up into it"
+export CLAUDE_CODE_SESSION_ID=51515151-5151-5151-5151-515151515151
+fill "$R1" Result "Input done."; $FLOW finish "$R1" >/dev/null
+[ "$(st "$R1")" = done ] && ok "fix on a running note: the note then finishes" || bad "fix running note finish"
+# A done note takes no plain subtask, only a fix or an improvement.
+$FLOW add "$R1" "More stuff" >/dev/null 2>&1 && bad "done note refuses a plain subtask" || ok "done note refuses a plain subtask"
+$FLOW add "$R1" "More stuff" --type feature >/dev/null 2>&1 && bad "done note refuses a feature subtask" || ok "done note refuses a feature subtask"
+# R2 is now running; meanwhile R1 (done) gets a fix and an improvement.
+R1G=$($FLOW add "$R1" "Clear button missing" --type fix --task "Add a clear button.")
+R1H=$($FLOW add "$R1" "Faster typing" --type improve)
+[ "$(st "$R1")" = done ] && [ "$(st "$R1G")" = pending ] && ok "fix on a finished note: added, the note stays done" || bad "fix done add"
+out=$($FLOW split "$R1")
+echo "$out" | grep -q "DRY open (start): $R1G" && ok "fix on a finished note: split starts it" || bad "fix done split: $out"
+echo "$out" | grep -q "STARTED: " && ! echo "$out" | grep -q WAITING && ok "fix on a finished note: the note is not told to wait" || bad "fix done no wait: $out"
+[ "$(st "$R1")" = done ] && ok "fix on a finished note: split leaves it done" || bad "fix done split status: $(st "$R1")"
+export CLAUDE_CODE_SESSION_ID=53535353-5353-5353-5353-535353535353
+$FLOW claim "$R1G" >/dev/null; fill "$R1G" Result "Clear button added."; fill "$R1G" "Gist out" "Clear is in input.tsx."
+out=$($FLOW finish "$R1G")
+echo "$out" | grep -q "DRY open (start): $R1H" && ok "fix on a finished note: the next fix/improvement starts after it" || bad "fix done next: $out"
+has "$R1H" "Clear is in input.tsx." "fix on a finished note: gist passed to the next one"
+export CLAUDE_CODE_SESSION_ID=54545454-5454-5454-5454-545454545454
+$FLOW claim "$R1H" >/dev/null; fill "$R1H" Result "Typing is faster."
+out=$($FLOW finish "$R1H")
+echo "$out" | grep -q "ROLLED UP into" && ! echo "$out" | grep -q "DRY wake" && ok "fix on a finished note: no wake into the finished chat" || bad "fix done wake: $out"
+echo "$out" | grep -q "DRY open" && bad "fix on a finished note: opened something else: $out" || ok "fix on a finished note: nothing else opens"
+[ "$(st "$R1")" = done ] && ok "fix on a finished note: the note stays done" || bad "fix done stays done"
+has "$R1" "Clear button added." "fix on a finished note: result in its Children's results"
+has "$R1" "Typing is faster." "improvement on a finished note: result in its Children's results"
+[ "$(st "$R")" = waiting ] && [ "$(st "$R2")" = pending ] && ok "fix on a finished note: the feature and its other subtasks are untouched" || bad "fix done ancestors: $(st "$R") $(st "$R2")"
+grep -q "Clear button added." "$R" && bad "fix on a finished note: rolled into the root" || ok "fix on a finished note: does not roll up past its note"
+# A fix on a finished root (the whole job done): stays complete, no JOB COMPLETE again.
+export CLAUDE_CODE_SESSION_ID=55555555-5555-5555-5555-555555555555
+Q=$($FLOW new "$FX" "Tiny job" --type feature); fill "$Q" Result "Done."; $FLOW finish "$Q" >/dev/null
+QF=$($FLOW add "$Q" "Typo" --type fix)
+$FLOW split "$Q" >/dev/null; [ "$(st "$Q")" = done ] && ok "fix on a finished root: root stays done" || bad "fix root split"
+export CLAUDE_CODE_SESSION_ID=56565656-5656-5656-5656-565656565656
+$FLOW claim "$QF" >/dev/null; fill "$QF" Result "Typo fixed."
+out=$($FLOW finish "$QF")
+echo "$out" | grep -q "ROLLED UP" && ! echo "$out" | grep -q "JOB COMPLETE\|DRY wake" && ok "fix on a finished root: rolls up, no wake" || bad "fix root finish: $out"
+# start (the pane's Start chat) works on a pending fix under a done note.
+QG=$($FLOW add "$Q" "Second typo" --type fix)
+out=$($FLOW start "$QG" --desktop 2>&1); [ $? -eq 3 ] && echo "$out" | grep -q '"name": "fix: Second typo"' && ok "start: a fix under a done note can be started by hand" || bad "start fix done: $out"
+
 HJ="$HERE/../../../hooks/hooks.json"
 if [ -f "$HJ" ]; then
   python3 - "$HJ" <<'PYJ' && ok "plugin: SessionStart and UserPromptSubmit run flow.py hook-title" || bad "plugin: title hooks missing"

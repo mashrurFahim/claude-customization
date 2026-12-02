@@ -83,7 +83,9 @@ Install only one of the two. If both are installed, `flow doctor` warns that the
 4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it when you like; the chat is kept, and `claude --resume` finds it later.
 5. Read the root note: its Result sums up the whole job.
 
-Other things to say: "split this up", "add a fix for …" (becomes the next subtask), "we're done" or "wrap up" (finish). Or type `/session-flow`.
+Other things to say: "split this up", "add a fix for …" or "improve …" (becomes a subtask of the exact chat that needs it), "we're done" or "wrap up" (finish). Or type `/session-flow`.
+
+Fixes and improvements can go on any chat, also one that is already finished. On a finished chat the fix runs in its own chat, its Result lands in that chat's note, and the finished chat and its feature stay done: nothing is reopened or woken.
 
 What's in a note:
 

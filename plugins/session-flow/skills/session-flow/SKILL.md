@@ -70,6 +70,16 @@ Small items that need only a few minutes and belong to this Task (a typo, one li
 
 Fixes found **while working on a subtask** that belong to that subtask's own Task are done inside it. A fix to something **already finished** (or another part of the job) is `flow add` on the note that owns that part, so it runs next in order.
 
+### A fix or improvement on an existing session
+
+A fix or improvement is a child of the **exact note** (session) that needs it, whether that note is still running or already done:
+
+1. Find the note: `<project>/.session-flow-note/INDEX.md` or `flow status <project>` lists them; for a known chat, it is the note whose `session:` (or `handovers:`) holds that chat's id. Pick the deepest note that owns the broken or weak part, not its feature root.
+2. `flow add "<note>" "<name>" --type fix|improve --task "<what is wrong or to improve, where, and when it is done>"`. A done note takes only `--type fix` or `--type improve`.
+3. `flow split "<note>"`. The child starts in a new session.
+   - **Running note:** it waits, as for any subtask, and is woken to roll up when the child is done (run this from that note's own chat).
+   - **Done note:** it stays `done` (`STARTED:`): nothing reopens, and its feature and ancestors are untouched. When the child finishes, its Result goes into that note's **Children's results** (`ROLLED UP … stays done`), the next pending fix or improvement on it starts, and the finished chat is never woken. This works from any chat.
+
 ## 4. Finish
 
 When the Task's "done when" holds:

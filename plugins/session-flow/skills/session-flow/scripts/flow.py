@@ -12,12 +12,15 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
   flow.py add <note> <subtask name> [--type feature|fix|improve] [--task TEXT]
         Add the next subtask (a child note, status pending) under <note>. Prints its path.
         With no --type it takes the root's type (a feature's subtasks are "feat:").
+        A done note takes only a fix or an improvement (--type fix|improve); it stays done.
   flow.py split <note>
-        <note> waits; its first unfinished subtask starts in a new session.
+        <note> waits; its first unfinished subtask starts in a new session. A done note
+        does not wait (it stays done): its fix or improvement just starts.
   flow.py finish <note>
         <note> is done (refused while a subtask is open, or with no Result). Its Result rolls
         up into the parent. Then the next subtask starts, or the parent wakes to roll up,
-        or the job is complete. The finished chat is kept (never trashed), to resume later.
+        or the job is complete. Under a done parent (a fix or improvement added later) the
+        parent is not woken and stays done. The finished chat is kept, to resume later.
   flow.py relay <note>
         Token limit: a fresh session takes over the same note (refused while a subtask is
         open, or with no Handoff). Then this session is retired.
@@ -1482,8 +1485,11 @@ def cmd_add(args):
         die("--type must be feature, fix or improve", 2)
     with notes_lock(args[0]):
         n, name = Note(args[0]), args[1]
-        if n["status"] == "done":
-            die("that note is done; add the subtask to its parent instead", 1)
+        if n["status"] == "done" and ttype not in ("fix", "improve"):
+            # A finished note never reopens: it only takes a fix or an improvement, which runs,
+            # rolls its Result up into it, and leaves it done (and its ancestors untouched).
+            die("that note is done: it takes only a fix or an improvement "
+                "(add --type fix or --type improve)", 1)
         # No --type: a subtask is part of its job, so it takes the root's type
         # (a feature's subtasks are 'feat:'). Older roots with no type give no prefix.
         ttype = ttype or task_type(n.root()["type"])
@@ -1508,10 +1514,16 @@ def cmd_split(args):
             die("no open subtasks: add one first with: flow.py add <note> <name>", 1)
         if any(c["status"] in ("working", "waiting") for c in n.children()):
             die("a subtask is already running; only one runs at a time", 1)
-        n.set(status="waiting")
-        n.save()
+        done = n["status"] == "done"
+        if not done:
+            n.set(status="waiting")
+            n.save()
         write_index(n.project())
         open_session(nxt, "start", n["session"])
+    if done:
+        print(f"STARTED: {nxt.title()} runs on {n.title()}, which stays done (it is not "
+              "woken; the result rolls up into its note).")
+        return
     print(f"WAITING: {n.title()} now waits for its subtasks. "
           "Stop here and wait; you will be woken when they are done.")
 
@@ -1550,6 +1562,9 @@ def cmd_finish(args):
                     nxt.append("Gist in", f"From {lab} {n.name}:\n{gist}")
                     nxt.save()
                 open_session(nxt, "start", p["session"])
+            elif p["status"] == "done":
+                # A fix or improvement on a finished note: it stays done, its chat is not woken.
+                print(f"ROLLED UP into {p.title()}, which stays done (not woken).")
             else:
                 wake(p)
     if not no_retire and me and me == os.environ.get("CLAUDE_CODE_SESSION_ID"):
@@ -1648,7 +1663,7 @@ def startable(n, parent=None):
     parent = parent or n.parent()
     if not parent:
         return "it is a job's root note"
-    if parent["status"] != "waiting":
+    if parent["status"] not in ("waiting", "done"):
         return "its parent is not waiting on subtasks (split it first)"
     kids = parent.children()
     if any(c["status"] in ("working", "waiting") for c in kids):

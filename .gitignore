@@ -4,3 +4,6 @@ __pycache__/
 
 # session-flow notes are local per machine
 session-flow-note/
+
+# local tool caches
+.impeccable/

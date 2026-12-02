@@ -3,19 +3,13 @@
   "owner": {
     "name": "mashrurFahim"
   },
-  "description": "Skills and plugins from customize-claude: session-flow and its helpers",
+  "description": "Skills, plugins and connectors from customize-claude",
   "plugins": [
     {
       "name": "session-flow",
       "source": "./plugins/session-flow",
       "description": "One job per chat, with notes that roll up: subtasks run one at a time in fresh sessions, chats hand off at the token limit, and a band above the prompt does any step it can't do by itself. Works in the terminal (iTerm2, Terminal.app, tmux, or printed commands) and the desktop app.",
       "version": "1.0.0"
-    },
-    {
-      "name": "session-flow-buttons",
-      "source": "./mods/session-flow-buttons",
-      "description": "Replaced by the session-flow plugin (install that instead; it has this band, the skill and the Stop hook). Old buttons band for the session-flow skill, kept for existing installs.",
-      "version": "0.1.1"
     }
   ]
 }

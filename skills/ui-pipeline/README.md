@@ -48,7 +48,7 @@ Optional **Skill setup** in `~/.claude/CLAUDE.md`:
 
 ## Dependencies
 - the skills or plugins `ui-ux-pro-max`, `frontend-design`, `impeccable`, `baseline-ui`, `web-design-guidelines` and `webapp-testing`
-- Python with Playwright and Chromium (setup commands in the [README](../README.md#requirements))
+- Python with Playwright and Chromium (setup commands in the [README](../../README.md#requirements))
 
 A missing stage skill is skipped and logged.
 

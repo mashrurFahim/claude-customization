@@ -127,10 +127,7 @@ The desktop app can't be driven from a script, so flow.py saves each step it can
 
 - **Start next session**: opens a new chat in the right folder, with its first message filled in. Press Return to send it.
 - **Wake parent**: sent to the parent chat right away. A button and **Copy message** show up only if that fails.
-- **Sidebar step**: a plugin can't make sidebar sections or nest chats in the desktop app, so when a chat takes on a note there, the band shows the one step to do by hand, with **Copy name** (the section or parent name) and **Done** (hides it for good):
-  - a feature's mother session: *Make a sidebar section "Dark mode · 2026-12-02" and move this chat into it.*
-  - a subtask, fix or improvement: *In the sidebar, nest this chat under "feat: Dark mode" (in the section "Dark mode · 2026-12-02").*
-  - a fix or improvement that belongs to no feature: no step (it has no section).
+- **Sidebar step**: a plugin can't nest chats in the desktop app, so when a child chat (a subtask, fix or improvement) takes on a note there, the band shows the one step to do by hand, with **Copy name** (the parent's chat name) and **Done** (hides it for good): *In the sidebar, nest this chat under "feat: Dark mode" (in the section "Dark mode · 2026-12-02").* A job's own root chat (a feature's mother session, or a standalone fix or improvement) gets no step; make a sidebar section yourself if you want one.
 
   The chat names already carry their prefix, so the sidebar reads well before you do these steps. The plugin never writes the desktop app's own storage. The job tree pane always shows the full layout.
 
@@ -146,7 +143,7 @@ Without the plugin (skill by hand), do the printed step yourself.
 
 Each feature has its own section, named `<feature> · YYYY-MM-DD` (the day it started), with its mother session (`feat: <feature>`) and its subtasks, fixes and improvements nested below. A fix or improvement that belongs to no feature is listed under the project with no section. Every row shows its prefix (`feat:`, `fix:`, `improve:`). Finished sections stay. Press a section's header for **Remove section** (on a standalone fix or improvement: **Remove from pane**): it only hides it from the pane, and its notes and chats are kept. The **N removed from the pane** row lists them again, each with **Show section again**. (`flow hide <job note>` / `flow unhide <job note>` do the same from a terminal; the list is `.session-flow-note/.hidden`.)
 
-The **Job tree pane** setting: `auto` opens it by itself when the chat is part of a job, `manual` only with `/flow-tree`, `off` never.
+The **Job tree pane** setting: `auto` opens it by itself in every chat session-flow starts or claims (a new job's root, each subtask, fix or improvement, a relay successor, a woken parent), right when the chat starts: on the session-flow first message, or right after `flow new` / `flow claim`. In a terminal narrower than 144 columns a pane that opens on its own waits; a toast then says to type `/flow-tree`. `manual` opens it only with `/flow-tree`, `off` never.
 
 ## Settings
 
@@ -229,7 +226,7 @@ Testing without opening chats: `FLOW_DRY=1` prints what would happen; `FLOW_MANU
 
 - One subtask runs at a time, by design.
 - The desktop app can't open or wake chats by itself: you press the band's buttons (or follow the printed step).
-- The desktop sidebar's sections and nesting are made by hand (the band says which); the job tree pane shows them for you either way.
+- The desktop sidebar's nesting is done by hand (the band says where), and sections are yours to make if you want them; the job tree pane shows the full layout either way.
 - Linux and WSL need tmux for automatic tabs.
 - Native Windows: printed commands only, untested.
 

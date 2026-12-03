@@ -578,7 +578,7 @@ sbstep() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print('|
 export CLAUDE_CODE_SESSION_ID=60606060-6060-6060-6060-606060606060
 SR=$(FLOW_DRY=0 FLOW_MANUAL=1 $FLOW new "$T/side" "Dark mode" --type feature)
 D=$(sed -n 's/^started: \(..........\).*/\1/p' "$SR")
-[ "$(sbstep 60606060-6060-6060-6060-606060606060)" = "Make a sidebar section \"Dark mode · $D\" and move this chat into it." ] && ok "sidebar: a feature's mother session gets its section step" || bad "sidebar root: $(sbstep 60606060-6060-6060-6060-606060606060)"
+[ -z "$(sbstep 60606060-6060-6060-6060-606060606060)" ] && ok "sidebar: a feature's mother session gets no section step" || bad "sidebar root: $(sbstep 60606060-6060-6060-6060-606060606060)"
 SC=$($FLOW add "$SR" "Toggle")
 export CLAUDE_CODE_SESSION_ID=61616161-6161-6161-6161-616161616161
 FLOW_DRY=0 FLOW_MANUAL=1 $FLOW claim "$SC" >/dev/null; FLOW_DRY=0 FLOW_MANUAL=1 $FLOW claim "$SC" >/dev/null

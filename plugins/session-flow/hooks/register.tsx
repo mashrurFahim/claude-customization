@@ -9,9 +9,9 @@ import { registerPane, startPane } from './pane'
 // The session-flow band. flow.py leaves a step it could not do by itself in
 // <config dir>/session-flow/pending/<this session id>.json: start the next session,
 // wake the parent, or delete this finished chat. The band turns each into a button.
-// - A sidebar step (desktop app only): a plugin can't make sidebar sections or nest chats,
-//   so flow.py leaves the one manual step ("Make a sidebar section ... and move this chat
-//   into it", or "nest this chat under ...") and the band shows it with Copy name and Done.
+// - A sidebar step (desktop app only): a plugin can't nest chats, so for a child chat
+//   flow.py leaves the one manual step ("In the sidebar, nest this chat under ...") and the
+//   band shows it with Copy name and Done. A job's own root chat gets no sidebar step.
 //   The band never writes the desktop app's own storage.
 // - A wake is tried at once through $.session.send; the button is there if that fails.
 // - In a terminal, Start and Wake run `flow.py open-step <id>`, so the openers (iTerm2,

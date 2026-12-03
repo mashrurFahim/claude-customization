@@ -1,6 +1,6 @@
 # Task types: features, fixes and improvements
 
-Status: built 2026-12-02 (plugin 1.2.0): all four build steps are done. The desktop sidebar steps are checked by hand in the desktop app.
+Status: built 2026-12-02 (plugin 1.2.0): all four build steps are done. The desktop sidebar steps are checked by hand in the desktop app. Changed 2026-12-03: no "make a section" step any more (only child chats get the "nest under" step), and the job tree pane opens by itself in every session-flow chat.
 
 ## The idea
 
@@ -42,7 +42,7 @@ Checked on Claude Code 2.1.334 (2026-12-02):
 So the work is split in two:
 
 - **The job tree pane (`/flow-tree`) is the organizer.** It draws the sections, the mother sessions, the nesting and the prefixes exactly as above, in the terminal and the desktop app.
-- **The desktop sidebar is arranged by guided steps.** When a feature starts, or a child session opens in the desktop app, the band above the prompt shows the one step to do by hand. For example: *Make a section "Dark mode · 2026-12-02" and move this chat into it*, or *Nest this chat under "feat: Toggle in settings"*. The session names already carry the prefix, so the sidebar reads well even before those steps are done.
+- **The desktop sidebar is arranged by a guided step.** When a child session opens in the desktop app, the band above the prompt shows the one step to do by hand: *Nest this chat under "feat: Toggle in settings"*. A feature's mother session gets no step (dropped 2026-12-03 after the desktop check: making the section is left to the user). The session names already carry the prefix, so the sidebar reads well even before those steps are done.
 
 ## Build steps
 

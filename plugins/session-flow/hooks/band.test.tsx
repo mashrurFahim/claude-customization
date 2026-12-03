@@ -126,8 +126,8 @@ const SIDEBAR = {
     {
       kind: 'sidebar',
       title: '1 Toggle',
-      name: 'feat: Dark mode',
-      text: 'In the sidebar, nest this chat under "feat: Dark mode" (in the section "Dark mode · 2026-12-02").',
+      name: 'feat[A1]: Dark mode',
+      text: 'In the sidebar, nest this chat under "feat[A1]: Dark mode".',
       note: '/home/u/proj/.session-flow-note/dark-mode/1-toggle/NOTE.md',
       id: 'sidebar-abc',
       at: '2026-12-02 12:00',
@@ -140,7 +140,7 @@ test('in the desktop app, the band shows the sidebar step; Done dismisses it for
   engine(on, runs, 0, SIDEBAR)
   await $.session.start({ cwd: '/home/u/proj', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /Sidebar: In the sidebar, nest this chat under "feat: Dark mode"/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /Sidebar: In the sidebar, nest this chat under "feat\[A1\]: Dark mode"/ }))?.text).toBeTruthy()
   await ui.press({ key: 'sidebar-abc-name' })
   expect(runs.some(r => r[0] === 'COPY')).toBe(true)
   await ui.press({ key: 'sidebar-abc-close' })

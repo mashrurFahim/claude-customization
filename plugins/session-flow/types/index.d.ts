@@ -2,7 +2,7 @@ export type FlowStep = {
   id: string
   kind: 'start' | 'wake' | 'delete' | 'sidebar'
   title: string
-  /** sidebar: the section or parent chat name, for Copy name. */
+  /** sidebar: the parent chat name, for Copy name. */
   name?: string
   /** sidebar: the one manual sidebar step, in words. */
   text?: string
@@ -26,8 +26,13 @@ export type FlowNode = {
   /** '' for a job's root, '1', '1.2' for subtasks. */
   label: string
   name: string
-  /** feature | fix | improve; a note with none takes its parent's ('' for an old job). */
+  /** feature, fix, improve, enhance, refactor, docs, test, perf, style, build, ci, chore,
+   *  revert or other; a note with none takes its parent's ('' for an old job). */
   type: string
+  /** Task code: 'A1' for a job's root, 'A1|2|1' for subtask 2.1 ('' when unknown). */
+  code: string
+  /** The chat's name, as flow.py gives it: 'feat[A1|2]: <name>'. */
+  title: string
   /** YYYY-MM-DD the note was made ('' when unknown). */
   started: string
   /** A job's root only: its section is removed from the pane (`flow.py hide`). */

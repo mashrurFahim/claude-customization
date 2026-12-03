@@ -16,9 +16,10 @@ import type { FlowCtx } from './shared'
 //   (flow.py checks again). Terminal: `flow.py start --terminal` opens a tab. Desktop:
 //   claude://code/new?folder=&q= with the first message filled in.
 // - Open note: the NOTE.md in its default app.
-// Each feature has its own section, '<feature> · YYYY-MM-DD' (its start date), with the mother
-// session and its subtasks nested below; a standalone fix or improvement is listed under the
-// project with no section. Rows carry the Git-style prefix (feat:, fix:, improve:). Finished
+// Each feature has its own section, '[A1] <feature> · YYYY-MM-DD' (its task code and start
+// date), with the mother session and its subtasks nested below; a job of any other type (a
+// standalone fix, improvement, docs ...) is listed under the project with no section. Rows carry
+// the chat name: Git-style prefix and task code (feat[A1]:, fix[A1|2]:, docs[B1]:). Finished
 // sections stay until the user presses Remove section on the section header: that runs
 // `flow.py hide`, which only hides it from the pane (notes and chats are kept); the
 // "N removed" row lists them again with Show section again (`flow.py unhide`).
@@ -51,12 +52,22 @@ const selAtom = atom({ plugin: 'session-flow', key: 'sel' } as const, '')
 const saidAtom = atom({ plugin: 'session-flow', key: 'said' } as const, '')
 const hiddenOpenAtom = atom({ plugin: 'session-flow', key: 'hiddenOpen' } as const, false)
 
-/** Git-style prefix per task type. */
-const PREFIX: Record<string, string> = { feature: 'feat', fix: 'fix', improve: 'improve' }
-export const prefixed = (n: Pick<FlowNode, 'type' | 'name'>) => (PREFIX[n.type] ? `${PREFIX[n.type]}: ${n.name}` : n.name)
-/** A job gets its own section unless it is a standalone fix or improvement. */
-export const isSection = (n: FlowNode) => n.type !== 'fix' && n.type !== 'improve'
-export const sectionTitle = (n: FlowNode) => (n.started ? `${n.name} · ${n.started}` : n.name)
+/** Git-style prefix per task type (feature is 'feat'; every other type is its own prefix). */
+const prefixOf = (type: string) => (type === 'feature' ? 'feat' : type)
+/** The chat name: flow.py's title, else built the same way: 'feat[A1|2]: <name>'. */
+export const prefixed = (n: Pick<FlowNode, 'type' | 'name'> & Partial<Pick<FlowNode, 'code' | 'title'>>) => {
+  if (n.title) return n.title
+  const pre = prefixOf(n.type)
+  const tag = n.code ? `[${n.code}]` : ''
+  return pre ? `${pre}${tag}: ${n.name}` : `${tag} ${n.name}`.trim()
+}
+/** Only a feature (or an old job with no type) gets its own section. */
+export const isSection = (n: FlowNode) => n.type === 'feature' || n.type === ''
+/** The section title: '[A1] <feature> · YYYY-MM-DD'. */
+export const sectionTitle = (n: FlowNode) => {
+  const t = n.code ? `[${n.code}] ${n.name}` : n.name
+  return n.started ? `${t} · ${n.started}` : t
+}
 
 const VERDICTS = new Set<FlowVerdict>(['running', 'waiting', 'token-limit', 'handover', 'finished', 'deleted', 'pending'])
 
@@ -107,6 +118,8 @@ function nodeOf(raw: unknown): FlowNode {
     label: str(o.label),
     name: str(o.name) || 'Untitled',
     type: str(o.type),
+    code: str(o.code),
+    title: str(o.title),
     started: str(o.started),
     hidden: o.hidden === true,
     note: str(o.note),
@@ -551,7 +564,7 @@ export const registerPane = (on: Parameters<Register>[0]) => {
         <Box key="box" flexDirection="column" borderStyle="round" borderColor={ACCENT} paddingX={1} width={inner} flexShrink={0}>
           <Box flexDirection="row" justifyContent="space-between" width={inner - 4}>
             <Text bold wrap="truncate-end">
-              {pick.section ? sectionTitle(pick.node) : `${pick.node.label ? `${pick.node.label} ` : ''}${prefixed(pick.node)}`}
+              {pick.section ? sectionTitle(pick.node) : `${pick.node.label && !pick.node.code ? `${pick.node.label} ` : ''}${prefixed(pick.node)}`}
               {s ? <Text dimColor>{`  ${s.id.slice(0, 8)}`}</Text> : null}
             </Text>
             <Button key="tree-close" plain dimColor onPress={() => undefined}>✕</Button>

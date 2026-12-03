@@ -9,7 +9,7 @@
       "name": "session-flow",
       "source": "./plugins/session-flow",
       "description": "One job per chat, with notes that roll up: subtasks run one at a time in fresh sessions, chats hand off at the token limit, and a band above the prompt does any step it can't do by itself. Works in the terminal (iTerm2, Terminal.app, tmux, or printed commands) and the desktop app.",
-      "version": "1.3.0"
+      "version": "1.4.0"
     }
   ]
 }

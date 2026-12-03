@@ -6,7 +6,7 @@ A Claude Code plugin that runs every job the same way: one job per chat, one ste
 - A job that needs several steps splits into subtasks. Each subtask runs in its own new chat, one after another, never in parallel.
 - A parent chat waits until its subtasks are done, then rolls up their results. In the end, the root note holds the whole job.
 - When a chat gets long (250K tokens by default), it writes a handoff and a fresh chat takes over the same note.
-- Every job has a type, like a Git commit: feature, fix or improvement. Its chats are named `feat: <name>`, `fix: <name>` or `improve: <name>`, so they are easy to tell apart.
+- Every job has a type, like a Git commit (feature, fix, improvement, enhancement, refactor, docs, test, perf, style, build, ci, chore, revert or other), and a task code in its project (A1, A2, … A9, B1 …). Its chats are named with both: `feat[A1]: <job>`, its first subtask `feat[A1|1]: <name>`, a fix on subtask 2 `fix[A1|2|1]: <name>`, so you can tell at a glance which chat is which.
 - Finished chats are kept, so you can resume any of them later. Only you remove them.
 
 It works in the terminal (`claude` CLI) and in the Claude desktop app.
@@ -25,7 +25,7 @@ In Claude Code:
 Answer the install questions (all have defaults; see [Settings](#settings)), then start a new chat. The plugin brings:
 
 - the **session-flow skill** and its script, `flow.py`;
-- the **Stop hook** that hands a long chat off to a fresh one, and the **title hooks** that name each chat `feat:`, `fix:` or `improve: <name>`;
+- the **Stop hook** that hands a long chat off to a fresh one, and the **title hooks** that name each chat `feat[A1]: <name>` (type and task code);
 - the **band** above the prompt, with a button for any step the plugin can't do by itself;
 - the **job tree pane** (`/flow-tree`), with every job of the project.
 
@@ -77,7 +77,7 @@ Install only one of the two. If both are installed, `flow doctor` warns that the
 1. Open Claude Code in a project folder and say what you want, for example:
    > Start a new job: add a dark mode to the settings page. Use session-flow.
 
-   Claude asks whether it is a feature, a fix or an improvement, then creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it, in a chat named `feat: Add dark mode`.
+   Claude asks what type of work it is (feature, fix, improvement, enhancement, or another Git type), then creates the note `.session-flow-note/add-dark-mode/NOTE.md` and works on it, in a chat named `feat[A1]: Add dark mode` (`A1`: the project's first job).
 2. If the job has several real parts, Claude splits it: it adds subtasks (`1-theme-tokens`, `2-settings-toggle`, …), and this chat waits. The first subtask opens in a new chat by itself (a new terminal tab), or, in the desktop app, the band shows **Start next session**.
 3. Each subtask chat does its part, writes its **Result** in its note and finishes. The next subtask starts. When the last one finishes, the parent chat wakes up, joins the results and finishes too.
 4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it when you like; the chat is kept, and `claude --resume` finds it later.
@@ -127,7 +127,7 @@ The desktop app can't be driven from a script, so flow.py saves each step it can
 
 - **Start next session**: opens a new chat in the right folder, with its first message filled in. Press Return to send it.
 - **Wake parent**: sent to the parent chat right away. A button and **Copy message** show up only if that fails.
-- **Sidebar step**: a plugin can't nest chats in the desktop app, so when a child chat (a subtask, fix or improvement) takes on a note there, the band shows the one step to do by hand, with **Copy name** (the parent's chat name) and **Done** (hides it for good): *In the sidebar, nest this chat under "feat: Dark mode" (in the section "Dark mode · 2026-12-02").* A job's own root chat (a feature's mother session, or a standalone fix or improvement) gets no step; make a sidebar section yourself if you want one.
+- **Sidebar step**: a plugin can't nest chats in the desktop app, so when a child chat (a subtask, fix or improvement) takes on a note there, the band shows the one step to do by hand, with **Copy name** (the parent's chat name) and **Done** (hides it for good): *In the sidebar, nest this chat under "feat[A1]: Dark mode".* The feature's dated section is shown in the job tree pane only. A job's own root chat (a feature's mother session, or a standalone fix or improvement) gets no step; make a sidebar section yourself if you want one.
 
   The chat names already carry their prefix, so the sidebar reads well before you do these steps. The plugin never writes the desktop app's own storage. The job tree pane always shows the full layout.
 
@@ -141,7 +141,7 @@ Without the plugin (skill by hand), do the printed step yourself.
 - **Start chat**: only on the next subtask of a waiting job, when no other subtask is running. Opens it in a new tab, or a new desktop chat with its first message filled in.
 - **Open note**.
 
-Each feature has its own section, named `<feature> · YYYY-MM-DD` (the day it started), with its mother session (`feat: <feature>`) and its subtasks, fixes and improvements nested below. A fix or improvement that belongs to no feature is listed under the project with no section. Every row shows its prefix (`feat:`, `fix:`, `improve:`). Finished sections stay. Press a section's header for **Remove section** (on a standalone fix or improvement: **Remove from pane**): it only hides it from the pane, and its notes and chats are kept. The **N removed from the pane** row lists them again, each with **Show section again**. (`flow hide <job note>` / `flow unhide <job note>` do the same from a terminal; the list is `.session-flow-note/.hidden`.)
+Each feature has its own section, named `[A1] <feature> · YYYY-MM-DD` (its task code and the day it started), with its mother session (`feat[A1]: <feature>`) and its subtasks, fixes and improvements nested below (`feat[A1|1]: …`, `fix[A1|1|1]: …`). A job of another type (a standalone fix, improvement, docs …) is listed under the project with no section. Every row shows its chat name: prefix and task code. Finished sections stay. Press a section's header for **Remove section** (on a standalone fix or improvement: **Remove from pane**): it only hides it from the pane, and its notes and chats are kept. The **N removed from the pane** row lists them again, each with **Show section again**. (`flow hide <job note>` / `flow unhide <job note>` do the same from a terminal; the list is `.session-flow-note/.hidden`.)
 
 The **Job tree pane** setting: `auto` opens it by itself in every chat session-flow starts or claims (a new job's root, each subtask, fix or improvement, a relay successor, a woken parent), right when the chat starts: on the session-flow first message, or right after `flow new` / `flow claim`. In a terminal narrower than 144 columns a pane that opens on its own waits; a toast then says to type `/flow-tree`. `manual` opens it only with `/flow-tree`, `off` never.
 

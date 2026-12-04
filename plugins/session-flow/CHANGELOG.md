@@ -1,0 +1,40 @@
+# Changelog
+
+Details, decisions and measurements for each version: [docs/all-in-one-design.md](docs/all-in-one-design.md).
+
+## 1.14.0 (2026-12-04)
+- One colour palette (`hooks/core/palette.ts`) for the band, pane, picker and the desktop progress bar (the bar's purple and Replay's terminal colours now match the rest).
+- The pane's tab bar fits a narrow pane: tighter spacing, then short labels (Jobs, Chat, Replay, Set).
+- Standalone check: installed alone in a clean setup it brings only its own folder; `flow doctor` is clean and a dry job runs end to end without any benAI mod.
+- Token measurement: B1's transcripts replayed under 1.14 rules cost 21.0% less than 1.4.0 (24.6% counting the root from B1's own start); the 50% goal is not met yet (see the design doc, section 14).
+- New `docs/measure/model_b1_under_1_13.py` (adds the model router to the 1.5 model).
+
+## 1.13.0
+- Settings tab in the pane (module switches, token limit, model router, opener); `modules.flow` and `modules.inventory` switches; `flow doctor` warns about benAI mods session-flow covers.
+
+## 1.12.0
+- Reflect offer (off by default): a correction becomes a rule saved to CLAUDE.md or a folder, drafted on Haiku.
+
+## 1.11.0
+- Replay tab and band offer: the last turn's file edits, one diff at a time (ported from replay-theater, Apache-2.0, see NOTICE).
+
+## 1.10.0
+- Pane tabs: Jobs and This chat (to-do, helpers, connectors, context files, skills, cost).
+
+## 1.9.0
+- Shape offer (off by default): a long prompt becomes a 4-part brief on Haiku.
+
+## 1.8.0
+- Context meter with cache timer, Hand off button, `/handoff`, manual `/keepwarm`.
+
+## 1.7.0
+- Module layout (`hooks/core`, `band`, `modules`) and the progress bar with the deferred `plan` tool (no nudges).
+
+## 1.6.0
+- Model router: a suggested model and effort per job and subtask; pick another in the band or pane.
+
+## 1.5.0
+- Token cuts: parents roll up without waking, 150K limit, cold-chat handoff, lean SKILL.md plus reference.md, `flow claim` and `flow write`.
+
+## 1.4.0
+- Task codes in chat names and the full Git type set.

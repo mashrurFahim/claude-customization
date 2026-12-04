@@ -14,6 +14,9 @@ const STEPS = {
       folder: '/home/u/proj',
       prompt: 'Run the session-flow skill. Your note: /home/u/proj/.session-flow-note/job/2-x/NOTE.md\nStart this subtask.',
       note: '/home/u/proj/.session-flow-note/job/2-x/NOTE.md',
+      model: 'sonnet',
+      effort: 'low',
+      how: 'suggested',
       id: 'start-1',
       at: '2026-12-01 12:00',
     },
@@ -52,7 +55,10 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], openStepExit = 0,
   })
   on('process.hookEnv', () => ({ value: {} }))
   on('clock.every', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    runs.push(['TOAST', String((e as { text?: string }).text ?? e)])
+    return { value: undefined }
+  })
   on('ui.log', () => ({ value: undefined }))
   on('ui.copy', () => {
     runs.push(['COPY'])
@@ -61,6 +67,7 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], openStepExit = 0,
   on('process.run', (_, e) => {
     runs.push([...e.argv])
     if (e.argv[1] === '--version') return ran(0, 'Python 3.12.0')
+    if (e.argv.includes('model')) return ran(0, '{"model": "opus", "effort": "low", "how": "picked", "text": "Opus 5.5 · low"}')
     if (e.argv.includes('open-step'))
       return ran(openStepExit, openStepExit ? 'MANUAL STEP for the user: run this' : 'OPENED x')
     return ran(0)
@@ -159,5 +166,32 @@ test('in a terminal, the sidebar step is not shown', async ($, on) => {
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /Sidebar:/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a start step shows the model it starts with; a pick stores it through flow.py model', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /Model: Sonnet 5.5 · low \(suggested\)/ }))?.text).toContain('Sonnet 5.5')
+  await ui.press({ key: 'start-1-m-opus' })
+  const call = runs.find(r => r.includes('model'))
+  expect(call?.slice(-4)).toEqual(['model', '/home/u/proj/.session-flow-note/job/2-x/NOTE.md', 'opus', '--json'])
+  await ui.unmount()
+  const again = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await again.find({ type: 'Text', text: /Model: Opus 5.5 · low \(picked\)/ }))?.text).toContain('Opus')
+  await again.press({ key: 'start-1-effort' })
+  expect(runs.filter(r => r.includes('model')).pop()?.slice(-2)).toEqual(['medium', '--json'])
+  await again.unmount()
+})
+
+test('in the desktop app, Start says which model to pick in the new chat', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'start-1-go' })
+  expect(runs.filter(r => r[0] === 'TOAST').map(r => r[1]).join(' ')).toContain('Pick Sonnet 5.5 · low in its model menu')
   await ui.unmount()
 })

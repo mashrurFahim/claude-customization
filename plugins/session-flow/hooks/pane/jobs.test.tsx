@@ -34,7 +34,8 @@ const TREE = (firstDone: boolean, hidden: Set<string> = new Set()) => ({
           status: firstDone ? 'done' : 'working', verdict: firstDone ? 'finished' : 'running',
           done: firstDone ? 1 : 0, sessions: [{ id: OTHER, iterm: 'TAB', verdict: firstDone ? 'finished' : 'running' }],
           children: [node({ label: '1.1', type: 'fix', code: 'A1|1|1', name: 'Toggle forgets choice', note: FIX })] }),
-        node({ label: '2', type: 'docs', code: 'A1|2', name: 'Write docs', note: NEXT, startable: firstDone }),
+        node({ label: '2', type: 'docs', code: 'A1|2', name: 'Write docs', note: NEXT, startable: firstDone,
+          model: { model: 'sonnet', effort: 'low', how: 'suggested', suggested: 'Sonnet 5.5 · low', why: 'docs, M' } }),
       ],
     }), node({
       name: 'Login timeout', type: 'fix', code: 'A2', title: 'fix[A2]: Login timeout', note: SOLO, hidden: hidden.has(SOLO), status: 'done', verdict: 'finished', done: 1,
@@ -100,6 +101,7 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
     const u = e.argv.indexOf('unhide')
     if (u >= 0) hidden.delete(e.argv[u + 1] ?? '')
     if (h >= 0 || u >= 0) return ran(0, h >= 0 ? 'HIDDEN: x (notes and chats are kept)' : 'SHOWN: x')
+    if (e.argv.includes('model')) return ran(0, 'A1|2 Write docs: Model: Opus 5.5 · medium (picked; suggested Sonnet 5.5 · low).')
     if (e.argv.includes('goto')) return ran(...(a.goto ?? [0, `FOCUSED ${OTHER}`]))
     if (e.argv.includes('start')) return ran(...(a.start ?? [0, 'OPENED 2 Write docs in a new iterm tab (x)']))
     return ran(0)
@@ -208,11 +210,12 @@ test('in the desktop app, Start chat opens a claude:// new-chat link', async ($,
   await ui.unmount()
 })
 
-test('with the pane set to off, flow.py is never asked for the tree', { options: { tree_pane: 'off' } }, async ($, on) => {
+test('with the pane set to off, only the progress bar asks flow.py for the tree (once, at start)', { options: { tree_pane: 'off' } }, async ($, on) => {
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
-  expect(runs.some(r => r.includes('tree'))).toBe(false)
+  // The pane never reads (no pane timer, no forced read); the one read is the progress bar's subtasks fallback.
+  expect(runs.filter(r => r.includes('tree')).length).toBeLessThanOrEqual(1)
 })
 
 test('a feature gets a coded, dated section with its mother session; rows show prefix and task code', async ($, on) => {
@@ -309,10 +312,10 @@ test('a session-flow first message opens the pane before the turn, even before t
   engine(on, runs, { mine: () => false })
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
   expect(opens(runs)).toBe(0)
-  await $.prompt.submit({ text: FIRST })
+  await $.prompt.submit({ text: FIRST } as never)
   expect(opens(runs)).toBe(1)
   // Once per chat: a second session-flow message (a wake) does not open it again.
-  await $.prompt.submit({ text: FIRST })
+  await $.prompt.submit({ text: FIRST } as never)
   expect(opens(runs)).toBe(1)
 })
 
@@ -320,7 +323,7 @@ test('an ordinary prompt does not open the pane', async ($, on) => {
   const runs: string[][] = []
   engine(on, runs, { mine: () => false })
   await $.session.start({ cwd: '/home/u/proj', surface: 'desktop', isInteractive: true })
-  await $.prompt.submit({ text: 'Fix the login bug please.' })
+  await $.prompt.submit({ text: 'Fix the login bug please.' } as never)
   expect(opens(runs)).toBe(0)
 })
 
@@ -347,15 +350,49 @@ test('an open that waits undrawn says how to show the pane', async ($, on) => {
   const runs: string[][] = []
   engine(on, runs, { mine: () => false, placed: false })
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
-  await $.prompt.submit({ text: FIRST })
-  expect(runs.some(r => r[0] === 'TOAST' && r[1].includes('/flow-tree'))).toBe(true)
+  await $.prompt.submit({ text: FIRST } as never)
+  expect(runs.some(r => r[0] === 'TOAST' && String(r[1]).includes('/flow'))).toBe(true)
 })
 
 test('with the pane set to manual, nothing opens it by itself', { options: { tree_pane: 'manual' } }, async ($, on) => {
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
-  await $.prompt.submit({ text: FIRST })
+  await $.prompt.submit({ text: FIRST } as never)
   await $.tool.call({ tool: 'Bash', command: 'python3 flow.py claim "/home/u/proj/.session-flow-note/job/NOTE.md"' })
   expect(opens(runs)).toBe(0)
+})
+
+test('a pending note shows its suggested model; a pick runs flow.py model on it', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, { firstDone: true })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: `tr:${NEXT}|@` })
+  await ui.unmount()
+  const box = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await texts(box)).toContain('Model: Sonnet 5.5 · low (suggested: docs, M)')
+  expect(await box.find({ key: 'tree-model-reset' })).toBeFalsy()
+  await box.press({ key: 'tree-model-opus' })
+  expect(runs.find(r => r.includes('model'))?.slice(-3)).toEqual(['model', NEXT, 'opus'])
+  await box.press({ key: 'tree-effort' })
+  expect(runs.filter(r => r.includes('model')).pop()?.slice(-1)).toEqual(['medium'])
+  await box.unmount()
+  const after = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // The action box says what flow.py stored (wrapped to the pane's width).
+  expect((await texts(after)).replace(/ \| /g, ' ')).toContain('Model: Opus 5.5 · medium (picked; suggested Sonnet 5.5 · low).')
+  await after.unmount()
+})
+
+test('a finished note shows no model picker', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: `tr:${SOLO}|@` })
+  await ui.unmount()
+  const box = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await box.find({ key: 'tree-model-opus' })).toBeFalsy()
+  expect(await texts(box)).not.toContain('Model:')
+  await box.unmount()
 })

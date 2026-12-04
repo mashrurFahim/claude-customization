@@ -56,7 +56,10 @@ export CLAUDE_CODE_SESSION_ID=22222222-2222-2222-2222-222222222222
 $FLOW claim "$A1" >/dev/null
 [ "$(st "$A1")" = working ] && ok "claim: A1 working" || bad "claim: A1 working"
 A11=$($FLOW add "$A1" "Read logs"); A12=$($FLOW add "$A1" "Reproduce")
-$FLOW split "$A1" | grep -q "DRY open (start): $A11" && ok "A1 split opens A11" || bad "A1 split opens A11"
+out=$($FLOW split "$A1" --rollup model)
+echo "$out" | grep -q "DRY open (start): $A11" && ok "A1 split opens A11" || bad "A1 split opens A11"
+echo "$out" | grep -q "a fresh roll-up chat" && has "$A1" "^rollup: model$" "split --rollup model is stored"
+$FLOW split "$A1" --rollup maybe >/dev/null 2>&1 && bad "split refuses a bad --rollup" || ok "split refuses a bad --rollup"
 
 # Two children can't run at once.
 export CLAUDE_CODE_SESSION_ID=33333333-3333-3333-3333-333333333333
@@ -86,23 +89,27 @@ fill "$A12" Handoff "Repro script half written at /tmp/x."
 $FLOW relay "$A12" | grep -q "DRY open (relay): $A12" && ok "relay opens a new session on the same note" || bad "relay opens new session"
 fill "$A12" Result "Reproduced with expired token."
 out=$($FLOW finish "$A12")
-echo "$out" | grep -q "DRY wake: $A1" && ok "last child wakes parent A1" || bad "last child wakes parent A1: $out"
+echo "$out" | grep -q "DRY open (rollup): $A1" && ! echo "$out" | grep -q "DRY wake" && ok "last child: a fresh roll-up chat for A1 (rollup model), not a wake" || bad "rollup chat for A1: $out"
+echo "$out" | grep -q "sonnet · low" && ok "roll-up chat: default model sonnet, effort low" || bad "roll-up chat model: $out"
+[ "$(st "$A1")" = working ] && has "$A1" "^handovers: 22222222-2222-2222-2222-222222222222$" "roll-up chat: A1 working, its old chat in handovers"
+CLAUDE_CODE_ENTRYPOINT=cli python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; print(flow.claude_cmd('/p', session_id='S', name='n', model='sonnet', effort='low'))" | grep -q -- "--model 'sonnet' --effort 'low'" && ok "claude_cmd passes --model and --effort" || bad "claude_cmd model flags"
+export CLAUDE_CODE_SESSION_ID=21212121-2121-2121-2121-212121212121
+out=$($FLOW claim "$A1")
+echo "$out" | grep -q "## Children's results" && echo "$out" | grep -q "Reproduced with expired token." && echo "$out" | grep -q "## Task" && ok "claim prints Task and Children's results" || bad "claim output: $out"
 
-export CLAUDE_CODE_SESSION_ID=22222222-2222-2222-2222-222222222222
-fill "$A1" Result "Cause: refresh returns a null token."
+$FLOW write "$A1" Result "Cause: refresh returns a null token." | grep -q "WROTE Result" && ok "write: Result" || bad "write: Result"
 out=$($FLOW finish "$A1")
 echo "$out" | grep -q "DRY open (start): $A2" && ok "A1 finish opens sibling A2" || bad "A1 finish opens sibling A2: $out"
 
 export CLAUDE_CODE_SESSION_ID=55555555-5555-5555-5555-555555555555
 $FLOW claim "$A2" >/dev/null
 fill "$A2" Result "Patched and tested."
-$FLOW finish "$A2" | grep -q "DRY wake: $A" && ok "A2 finish wakes root" || bad "A2 finish wakes root"
-
-export CLAUDE_CODE_SESSION_ID=11111111-1111-1111-1111-111111111111
+out=$($FLOW finish "$A2")
+echo "$out" | grep -q "ROLLED UP .* by flow.py" && ! echo "$out" | grep -q "DRY wake\|DRY open" && ok "A2 finish: flow.py rolls the root up, no chat woken" || bad "A2 finish auto roll-up: $out"
+echo "$out" | grep -q "JOB COMPLETE" && [ "$(st "$A")" = done ] && ok "root finish: job complete" || bad "root finish: job complete: $out"
 has "$A" "### 1 Find cause" "root has A1 roll-up"
 has "$A" "### 2 Patch and test" "root has A2 roll-up"
-fill "$A" Result "Login bug fixed."
-$FLOW finish "$A" | grep -q "JOB COMPLETE" && ok "root finish: job complete" || bad "root finish: job complete"
+has "$A" "^- 1 Find cause: Cause: refresh returns a null token.$" "root Result: one line per subtask"
 grep -A1 "## Done" "$T/proj/.session-flow-note/INDEX.md" | grep -q "Fix login bug" && ok "index moves job to Done" || bad "index moves job to Done"
 
 # Token hook.
@@ -229,7 +236,7 @@ git -C "$G" check-ignore -q sub/.session-flow-note/x && ok "gitignore: subfolder
 # ---------- settings ----------
 CF="$CLAUDE_CONFIG_DIR/session-flow/config.json"
 mv "$CF" "$T/cf.bak"
-[ "$($FLOW config token_limit)" = 250 ] && ok "config: default token_limit" || bad "config: default token_limit"
+[ "$($FLOW config token_limit)" = 150 ] && ok "config: default token_limit" || bad "config: default token_limit"
 [ "$($FLOW config opener)" = '"auto"' ] && ok "config: default opener auto" || bad "config: default opener"
 [ "$($FLOW config separation.enabled)" = false ] && ok "config: separation off by default" || bad "config: separation default"
 [ "$($FLOW config auto_retire)" = false ] && [ "$($FLOW config trash_days)" = 7 ] && ok "config: auto_retire (unused) false and trash_days defaults" || bad "config: retire defaults"
@@ -244,9 +251,9 @@ $FLOW config separation.enabled true >/dev/null && [ "$($FLOW config separation)
 $FLOW config separation --unset >/dev/null; $FLOW config opener --unset >/dev/null
 [ "$($FLOW config opener)" = '"auto"' ] && ok "config: unset goes back to default" || bad "config: unset"
 echo '{"token_limit": "lots", "opener": "print"}' > "$CF"
-[ "$($FLOW config token_limit)" = 250 ] && [ "$($FLOW config opener)" = '"print"' ] && ok "config: a bad value falls back, good ones kept" || bad "config: bad value fallback"
+[ "$($FLOW config token_limit)" = 150 ] && [ "$($FLOW config opener)" = '"print"' ] && ok "config: a bad value falls back, good ones kept" || bad "config: bad value fallback"
 echo '{not json' > "$CF"
-[ "$($FLOW config token_limit 2>/dev/null)" = 250 ] && ok "config: broken file falls back to defaults" || bad "config: broken file"
+[ "$($FLOW config token_limit 2>/dev/null)" = 150 ] && ok "config: broken file falls back to defaults" || bad "config: broken file"
 echo '{"session_id":"56565656-5656-5656-5656-565656565656","transcript_path":"/nope","cwd":"/nope"}' | $FLOW hook-stop; [ $? = 0 ] && ok "hook: never fails on a broken config or bad input" || bad "hook: failed"
 echo '{}' > "$CF"
 
@@ -288,9 +295,7 @@ $FLOW config separation --unset >/dev/null
 # Waking types into the parent's own tab, whatever opener is set.
 sub "$O" '^iterm:.*' 'iterm: tmux:%7'
 sub "$O" '^status: .*' 'status: waiting'
-CLAUDE_CODE_SESSION_ID=14141414-1414-1414-1414-141414141414 $FLOW claim "$O1" >/dev/null
-fill "$O1" Result "one done"; sub "$O2" '^status: .*' 'status: done'
-out=$(CLAUDE_CODE_ENTRYPOINT=cli $FLOW finish "$O1" 2>&1)
+out=$(python3 -c "import sys, os; os.environ['CLAUDE_CODE_ENTRYPOINT']='cli'; sys.path.insert(0, '$HERE'); import flow; flow.wake(flow.Note('$O'))" 2>&1)
 echo "$out" | grep -q "DRY run: tmux send-keys -t %7 -l 'Run the session-flow skill" && ok "wake: types into the parent's tmux pane" || bad "wake tmux: $out"
 sub "$O" '^iterm:.*' 'iterm: terminal:/dev/ttys009'
 CLAUDE_CODE_ENTRYPOINT=cli python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; flow.IS_MAC = True; flow.wake(flow.Note('$O'))" | grep -q "osascript terminal-write /dev/ttys009" && ok "wake: types into the parent's Terminal.app tab" || bad "wake terminal"
@@ -378,6 +383,12 @@ rm -rf "$SB/home/.claude/session-flow"; mkdir -p "$SB/repo/.session-flow-note"
 out=$(dr); echo "$out" | grep -q "not gitignored" && ok "doctor: notes not gitignored is flagged" || bad "doctor gitignore: $out"
 echo '.session-flow-note/' > "$SB/repo/.gitignore"
 out=$(dr); echo "$out" | grep -q "notes are gitignored" && ok "doctor: gitignored notes ok" || bad "doctor gitignored: $out"
+mkdir -p "$SB/home/.claude/plugins"
+printf '{"version":2,"plugins":{"helper-desk@benai-mods":[{}],"screen-share@benai-mods":[{}],"vercel@other":[{}]}}' > "$SB/home/.claude/plugins/installed_plugins.json"
+out=$(dr); echo "$out" | grep -q "warn  benAI mods still installed.*helper-desk (progress bar" && echo "$out" | grep -q "claude plugin uninstall helper-desk@benai-mods" && ! echo "$out" | grep -q "screen-share (" && ok "doctor: warns about a benAI mod session-flow covers, with the uninstall fix" || bad "doctor benai: $out"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 %s hook-stop"}]}]},"enabledPlugins":{"helper-desk@benai-mods":false}}' "$HERE/flow.py" > "$SB/home/.claude/settings.json"
+out=$(dr); ! echo "$out" | grep -q "benAI mods still installed" && echo "$out" | grep -q "ok    benAI mods: only screen-share" && ok "doctor: a turned-off benAI mod and screen-share are no warning" || bad "doctor benai off: $out"
+rm -rf "$SB/home/.claude/plugins"
 out=$(CLAUDE_CONFIG_DIR="$SB/alt" dr CLAUDE_CONFIG_DIR="$SB/alt"); echo "$out" | grep -q "$SB/alt/session-flow" && ok "doctor: honours CLAUDE_CONFIG_DIR" || bad "doctor CLAUDE_CONFIG_DIR: $out"
 
 # open-step: the band's Start / Wake buttons in a terminal go through flow.py.
@@ -389,7 +400,7 @@ mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/pending"
 PF="$CLAUDE_CONFIG_DIR/session-flow/pending/$OS_ID.json"
 printf '{"steps":[{"kind":"start","title":"Child one","folder":"%s","prompt":"Run the session-flow skill. Your note: %s","note":"%s","id":"start-1"},{"kind":"wake","title":"root","folder":"%s","prompt":"wake","note":"%s","session":"%s","id":"wake-2"},{"kind":"delete","title":"x","id":"delete-3"}]}' "$T/os" "$OC" "$OC" "$T/os" "$OR" "$OS_ID" > "$PF"
 out=$(FLOW_MANUAL=1 $FLOW open-step start-1 --session $OS_ID 2>&1); rc=$?
-[ $rc = 3 ] && echo "$out" | grep -q "MANUAL STEP" && echo "$out" | grep -q "cd .* && claude --name 'feat\[A1|1\]: Child one' 'Run the session-flow skill" && ok "open-step: manual mode exits 3 with the command (chat named)" || bad "open-step manual ($rc): $out"
+[ $rc = 3 ] && echo "$out" | grep -q "MANUAL STEP" && echo "$out" | grep -q "cd .* && claude --name 'feat\[A1|1\]: Child one' --model 'opus' --effort 'medium' 'Run the session-flow skill" && ok "open-step: manual mode exits 3 with the command (chat named, model passed)" || bad "open-step manual ($rc): $out"
 out=$(FLOW_DRY=0 FLOW_MANUAL=1 $FLOW open-step start-1 --session $OS_ID 2>&1)
 [ "$(python3 -c "import json; print(len(json.load(open('$PF'))['steps']))")" = 3 ] && ok "open-step: a manual step is not saved twice" || bad "open-step saved a duplicate step"
 out=$(CLAUDE_CODE_ENTRYPOINT= $FLOW config opener tmux >/dev/null; TMUX=1 $FLOW open-step start-1 --session $OS_ID 2>&1); rc=$?
@@ -407,7 +418,7 @@ echo "$out" | grep -q "ALREADY" && grep -q '"status": "already started (working)
 UC="$T/uc"; mkdir -p "$UC"
 au() { CLAUDE_CONFIG_DIR="$UC" $FLOW apply-userconfig "$1" 2>&1; }
 cf() { CLAUDE_CONFIG_DIR="$UC" $FLOW config "$1"; }
-DEF='{"separation":false,"protected_folders":"","opener":"auto","trash_days":7,"token_limit":250}'
+DEF='{"separation":false,"protected_folders":"","opener":"auto","trash_days":7,"token_limit":150}'
 out=$(au "$DEF"); [ -z "$out" ] && [ ! -f "$UC/session-flow/config.json" ] && ok "apply-userconfig: first run with defaults writes nothing" || bad "apply-userconfig defaults: $out"
 CLAUDE_CONFIG_DIR="$UC" $FLOW config separation '{"enabled": true, "protected": ["~/co"]}' >/dev/null
 out=$(au "$DEF"); [ "$(cf separation.enabled)" = true ] && ok "apply-userconfig: unchanged answers keep hand edits" || bad "apply-userconfig undid a hand edit: $out"
@@ -513,6 +524,48 @@ out=$(ht UserPromptSubmit 41414141-4141-4141-4141-414141414141 "$TY" "go on")
 echo "$out" | grep -q '"sessionTitle": "improve\[A2\]: Faster load"' && ok "hook-title: once on the first prompt of a chat that owns a note" || bad "hook-title once: $out"
 [ -z "$(ht SessionStart 43434343-4343-4343-4343-434343434343 "$TY" "")" ] && ok "hook-title: quiet for a chat with no note" || bad "hook-title no note"
 [ -z "$(echo 'not json' | $FLOW hook-title)" ] && ok "hook-title: bad input is ignored" || bad "hook-title bad input"
+# ---------- cold-chat handoff and flow write (1.5.0) ----------
+CD="$T/cold"; mkdir -p "$CD"
+CS=60606060-6060-6060-6060-606060606060
+CN=$(CLAUDE_CODE_SESSION_ID=$CS $FLOW new "$CD" "Cold job" --type perf --task "Do it.")
+! grep -q "<!--" "$CN" && ok "new: note has no hint comments" || bad "new: hint comments"
+CT="$T/cold.jsonl"
+old=$(python3 -c "import datetime as d; print((d.datetime.now(d.timezone.utc)-d.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S.000Z'))")
+echo "{\"type\":\"assistant\",\"timestamp\":\"$old\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Last reply here.\"}],\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":110000,\"cache_creation_input_tokens\":10000,\"cache_creation\":{\"ephemeral_1h_input_tokens\":10000}}}}" > "$CT"
+$FLOW config modules.meter false >/dev/null
+ph() { echo "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$CS\",\"transcript_path\":\"$CT\",\"cwd\":\"$CD\",\"prompt\":\"$1\"}" | $FLOW hook-title; }
+out=$(ph "next step please"); echo "$out" | grep -q '"decision": "block"' && echo "$out" | grep -q "went cold" && ok "cold chat: the first prompt is blocked with a handoff offer" || bad "cold block: $out"
+out=$(ph "next step please"); ! echo "$out" | grep -q '"decision"' && ok "cold chat: sent again, it goes through" || bad "cold twice: $out"
+out=$(ph "/help"); ! echo "$out" | grep -q '"decision"' && ok "cold chat: slash commands are never blocked" || bad "cold slash: $out"
+out=$(ph "handoff"); echo "$out" | grep -q "handed off" && echo "$out" | grep -q "DRY open (relay): $CN" && ok "cold chat: 'handoff' relays with no model call" || bad "cold handoff: $out"
+has "$CN" "Last reply here." "cold handoff: the last reply is quoted in the Handoff"
+has "$CN" "^handovers: $CS$" "cold handoff: the old chat is in handovers"
+$FLOW config cold_handoff 0 >/dev/null
+sub "$CN" '^session: .*' "session: $CS"; rm -f "$CLAUDE_CONFIG_DIR/session-flow/cold/$CS"
+out=$(ph "next"); ! echo "$out" | grep -q '"decision"' && ok "cold chat: cold_handoff 0 turns it off" || bad "cold off: $out"
+$FLOW config cold_handoff --unset >/dev/null
+# context meter (1.8.0): its band button is the cold offer, so the prompt hook stays quiet
+$FLOW config modules.meter true >/dev/null
+sub "$CN" '^session: .*' "session: $CS"; rm -f "$CLAUDE_CONFIG_DIR/session-flow/cold/$CS"
+out=$(ph "next step please"); ! echo "$out" | grep -q '"decision"' && ok "meter on: the prompt hook offers nothing (the band does)" || bad "meter on cold: $out"
+out=$(ph "handoff"); echo "$out" | grep -q "handed off" && ok "meter on: the word 'handoff' still relays" || bad "meter on handoff: $out"
+m=$(cd "$CD" && CLAUDE_CODE_SESSION_ID=$CS FLOW_TRANSCRIPT=$CT $FLOW meter)
+echo "$m" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['tokens']==120005 and d['ttl']==3600 and d['limit']==150000 and d['cold']==100000 and d['note'] and d['when']>0" && ok "meter: tokens, ttl, limit, cold size and note in one JSON line" || bad "meter json: $m"
+sub "$CN" '^session: .*' "session: $CS"
+out=$(cd "$CD" && CLAUDE_CODE_SESSION_ID=$CS FLOW_TRANSCRIPT=$CT $FLOW handoff 2>&1); echo "$out" | grep -q "DRY open (relay): .*cold-job/NOTE.md" && ok "handoff: writes a Handoff and relays with no model call" || bad "handoff cmd: $out"
+has "$CN" "no model call" "handoff: the Handoff says it was written by flow.py"
+ND="$T/nonote"; mkdir -p "$ND"; NS=70707070-7070-7070-7070-707070707070
+out=$(cd "$ND" && CLAUDE_CODE_SESSION_ID=$NS FLOW_TRANSCRIPT=$CT $FLOW handoff 2>&1); NN=$(ls "$ND"/.session-flow-note/*/NOTE.md 2>/dev/null | head -1)
+[ -n "$NN" ] && echo "$out" | grep -q "DRY open (relay): .*chat-70707070/NOTE.md" && ok "handoff: a chat with no note gets one first, then relays" || bad "handoff no note: $out"
+sub "$CT" '"cache_read_input_tokens":110000' '"cache_read_input_tokens":50000'
+$FLOW config modules.meter false >/dev/null
+out=$(ph "next"); ! echo "$out" | grep -q '"decision"' && ok "cold chat: a small chat is not blocked" || bad "cold small: $out"
+$FLOW write "$CN" Work "First line." >/dev/null; $FLOW write "$CN" Work "Second line." >/dev/null
+has "$CN" "First line." "write: Work is added to"; has "$CN" "Second line." "write: Work keeps earlier lines"
+$FLOW write "$CN" Result "Old result." >/dev/null; echo "New result." | $FLOW write "$CN" Result >/dev/null
+grep -q "Old result." "$CN" && bad "write: Result is replaced" || ok "write: Result is replaced (text from stdin)"
+$FLOW write "$CN" "Children's results" "x" >/dev/null 2>&1 && bad "write refuses flow.py's own sections" || ok "write refuses flow.py's own sections"
+
 # ---------- fixes and improvements as children of any session (1.2.0) ----------
 FX="$T/fixes"; mkdir -p "$FX"
 export CLAUDE_CODE_SESSION_ID=50505050-5050-5050-5050-505050505050
@@ -529,10 +582,8 @@ echo "$out" | grep -q "DRY open (start): $R1F" && [ "$(st "$R1")" = waiting ] &&
 export CLAUDE_CODE_SESSION_ID=52525252-5252-5252-5252-525252525252
 $FLOW claim "$R1F" >/dev/null; fill "$R1F" Result "Focus kept."
 out=$($FLOW finish "$R1F")
-echo "$out" | grep -q "DRY wake: $R1" && ok "fix on a running note: its finish wakes the note" || bad "fix running wake: $out"
+echo "$out" | grep -q "ROLLED UP .*Input field by flow.py" && echo "$out" | grep -q "DRY open (start): $R2" && ok "fix on a running note: flow.py rolls the note up and the next subtask starts" || bad "fix running roll-up: $out"
 has "$R1" "1.1 Input loses focus" "fix on a running note: result rolled up into it"
-export CLAUDE_CODE_SESSION_ID=51515151-5151-5151-5151-515151515151
-fill "$R1" Result "Input done."; $FLOW finish "$R1" >/dev/null
 [ "$(st "$R1")" = done ] && ok "fix on a running note: the note then finishes" || bad "fix running note finish"
 # A done note takes no plain subtask, only a fix or an improvement.
 $FLOW add "$R1" "More stuff" >/dev/null 2>&1 && bad "done note refuses a plain subtask" || ok "done note refuses a plain subtask"
@@ -628,6 +679,63 @@ N=$(sed -n 's/^code: //p' "$JL"); has "$JL" "^code: B1$" "code: kept once given"
 C1=$(sed -n 's/^code: //p' "$OC1"); C2=$(sed -n 's/^code: //p' "$OC2")
 python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; sys.exit(0 if flow.code_index('$C2') + 1 == flow.code_index('$C1') else 1)" && ok "code: old roots get the next codes in start order ($C2, $C1)" || bad "code old order: $C2 $C1"
 grep -q "\*\*$C1 Old\*\*" "$CD/.session-flow-note/INDEX.md" && ok "index: jobs listed with their code" || bad "index code"
+
+# ---------- model router and picker (1.6.0) ----------
+MR="$T/mr"; mkdir -p "$MR"
+MJ=$(CLAUDE_CODE_SESSION_ID=16161616-1616-1616-1616-161616161616 $FLOW new "$MR" "Router job" --type feature --task "Add a login page." 2>"$T/mr.err")
+grep -q "Suggested: Opus 5.5 · medium (feat, M)" "$T/mr.err" && ok "router: new prints the suggestion on stderr" || bad "router new: $(cat "$T/mr.err")"
+has "$MJ" "suggested: opus/medium (feat, M)" "router: new stores the suggestion in the header"
+MD=$($FLOW add "$MJ" "Docs" --type docs --task "Fix a typo in the README." 2>"$T/mr.err")
+case "$MD" in */1-docs/NOTE.md) ok "router: add still prints only the path on stdout";; *) bad "router add stdout: $MD";; esac
+grep -q "Suggested: Haiku 5.5 · medium (docs, S)" "$T/mr.err" && ok "router: a small docs subtask is suggested Haiku · medium" || bad "router docs: $(cat "$T/mr.err")"
+MB=$($FLOW add "$MJ" "Store" --task "Investigate the security of the token store in src/auth/store.ts." 2>/dev/null)
+has "$MB" "suggested: opus/medium (feat, L)" "router: security work is L, Opus · medium"
+MT=$($FLOW add "$MJ" "Tests" --type test --size S 2>/dev/null)
+has "$MT" "suggested: sonnet/low (test, S)" "router: --size overrides the guess"
+MW=$($FLOW add "$MJ" "Arch" --task "Design the module layout." 2>/dev/null)
+has "$MW" "suggested: opus/medium (feat, design, L)" "router: a design step is Opus · medium"
+MP=$($FLOW add "$MJ" "Picked" --type chore --model opus --effort high 2>/dev/null)
+grep -q "^model: opus$" "$MP" && grep -q "^effort: high$" "$MP" && ok "router: add --model/--effort stores a pick" || bad "router add pick"
+$FLOW add "$MJ" "Bad" --model gpt4 >/dev/null 2>&1 && bad "router: a bad --model is refused" || ok "router: a bad --model is refused"
+[ ! -d "$(dirname "$MJ")/7-bad" ] && ok "router: a refused add leaves no folder" || bad "router: refused add left a folder"
+python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; assert flow.suggest('docs', 'Update docs/all-in-one-design.md wording.')[:2] == ('haiku', 'medium'), flow.suggest('docs', 'Update docs/all-in-one-design.md wording.')" && ok "router: a file name is not a design word" || bad "router: file name counted as design"
+out=$($FLOW model "$MD"); echo "$out" | grep -q "Suggested: Haiku 5.5 · medium" && ok "model: shows the suggestion" || bad "model show: $out"
+out=$($FLOW model "$MD" sonnet); echo "$out" | grep -q "Model: Sonnet 5.5 · medium (picked; suggested Haiku 5.5 · medium)" && ok "model: a pick with no effort takes medium" || bad "model pick: $out"
+out=$($FLOW model "$MD" high); echo "$out" | grep -q "Sonnet 5.5 · high (picked" && ok "model: an effort alone keeps the picked model" || bad "model effort: $out"
+out=$($FLOW model "$MD" --json); echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['model']=='sonnet' and d['effort']=='high' and d['how']=='picked' and d['suggested']['model']=='haiku'" && ok "model --json: pick and suggestion" || bad "model json: $out"
+$FLOW model "$MD" gpt4 >/dev/null 2>&1 && bad "model: a bad model is refused" || ok "model: a bad model is refused"
+# A manual pick changes what the next chat starts with (terminal opener and manual step).
+$FLOW config opener tmux >/dev/null
+out=$(CLAUDE_CODE_ENTRYPOINT=cli $FLOW split "$MJ" 2>&1)
+echo "$out" | grep -q "MODEL .*Docs: Sonnet 5.5 · high (picked)" && echo "$out" | grep -q -- "--model [^ ]*sonnet[^ ]* --effort [^ ]*high" && ok "split: the next chat starts with the picked model and effort" || bad "split pick: $out"
+$FLOW config opener print >/dev/null
+$FLOW model "$MD" suggested >/dev/null; grep -q "^model: $" "$MD" && grep -q "^effort: $" "$MD" && ok "model suggested: drops the pick" || bad "model suggested"
+sub "$MD" '^session:.*' 'session: '; sub "$MD" '^status:.*' 'status: pending'
+out=$($FLOW start "$MD" 2>&1); echo "$out" | grep -q '"model": "haiku", "effort": "medium", "how": "suggested"' && echo "$out" | grep -q -- "--model 'haiku' --effort 'medium'" && ok "start: the manual step carries the suggestion" || bad "start model: $out"
+fill "$MD" Handoff "Halfway."; sub "$MD" '^status:.*' 'status: working'; $FLOW model "$MD" opus >/dev/null
+out=$($FLOW relay "$MD" --no-retire 2>&1); echo "$out" | grep -q "Pick Opus 5.5 · medium" && ok "relay: the fresh chat starts with the note's pick" || bad "relay pick: $out"
+out=$($FLOW tree --json --cwd "$MR"); echo "$out" | python3 -c "
+import json,sys
+t=json.load(sys.stdin); k=t['projects'][0]['jobs'][0]['children']
+assert k[0]['model']['model']=='opus' and k[0]['model']['how']=='picked' and k[0]['model']['suggested']=='Haiku 5.5 · medium', k[0]['model']
+assert k[1]['model']['how']=='suggested' and k[1]['model']['why']=='feat, L'" && ok "tree --json: each note's model, effort and suggestion" || bad "tree model: $out"
+$FLOW config router false >/dev/null
+MO=$($FLOW add "$MJ" "Off" 2>"$T/mr.err"); grep -q "^suggested: $" "$MO" && grep -q "router off" "$T/mr.err" && ok "router off: no suggestion, default model" || bad "router off: $(cat "$T/mr.err")"
+$FLOW config router --unset >/dev/null
+out=$($FLOW apply-userconfig '{"router": false}'); echo "$out" | grep -q 'SET router = false' && [ "$($FLOW config router)" = false ] && ok "apply-userconfig: the Model router question turns it off" || bad "userconfig router: $out"
+$FLOW config router --unset >/dev/null
+
+# modules switches (1.7.0): progress on by default, set per module, bad values refused
+$FLOW config modules --unset >/dev/null
+[ "$($FLOW config modules)" = '{"flow": true, "progress": true, "meter": true, "shape": false, "inventory": true, "replay": true, "reflect": false}' ] && ok "config: modules default has flow, progress, meter, inventory and replay on, shape and reflect off" || bad "modules default: $($FLOW config modules)"
+$FLOW config modules.inventory false >/dev/null && [ "$($FLOW config modules.inventory)" = false ] && [ "$($FLOW config modules.flow)" = true ] && ok "config: modules.inventory off, flow still on" || bad "modules.inventory: $($FLOW config modules)"
+$FLOW config modules --unset >/dev/null
+$FLOW config modules.progress false >/dev/null && [ "$($FLOW config modules.progress)" = false ] && ok "config: modules.progress false" || bad "modules.progress false"
+$FLOW config modules.progress maybe >/dev/null 2>&1 && bad "config: modules.progress maybe is accepted" || ok "config: a non-boolean module switch is refused"
+$FLOW config modules --unset >/dev/null; [ "$($FLOW config modules.progress)" = true ] && ok "config: modules --unset restores progress on" || bad "modules unset"
+$FLOW config reflect.folder "~/notes/rules" >/dev/null; [ "$($FLOW config reflect.folder)" = '"~/notes/rules"' ] && ok "config: reflect.folder is stored" || bad "reflect.folder: $($FLOW config reflect.folder)"
+$FLOW config reflect '{"folder": 3}' >/dev/null 2>&1 && bad "reflect: a non-string folder was taken" || ok "config: a non-string reflect.folder is refused"
+$FLOW config reflect --unset >/dev/null; [ "$($FLOW config reflect.folder)" = '""' ] && ok "config: reflect --unset leaves the folder empty" || bad "reflect unset"
 
 HJ="$HERE/../../../hooks/hooks.json"
 if [ -f "$HJ" ]; then

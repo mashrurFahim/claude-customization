@@ -47,7 +47,7 @@ flowchart LR
 
 ## Plugins
 
-[session-flow](plugins/session-flow/README.md) is a plugin: the skill plus its Stop hook, a band of buttons above the prompt for steps it can't do by itself, and a job tree pane (`/flow-tree`). Install it with:
+[session-flow](plugins/session-flow/README.md) is a plugin: the skill plus its Stop hook, a band of buttons above the prompt for steps it can't do by itself, and the Session flow pane (`/flow`: this project's jobs, and what this chat used). Install it with:
 
 ```
 /plugin marketplace add mashrurFahim/customize-claude
@@ -122,7 +122,7 @@ Each skill's Mermaid diagram source sits in its folder as `diagram.mmd`; the ove
 | project-prep | Planning tested end to end on a sample project (interview answered with defaults); build mode tested through objective-sessions |
 | objective-sessions | Sessions mode tested: 3 unit sessions (2 parallel), merges, early questions, NEEDS_INPUT inbox and resume. Subagents mode tested (parallel units, NEEDS_INPUT, resume by agent ID); the Desktop app with a subagents-only folder is still to be checked |
 | ui-pipeline | In use; not re-tested after the setup paths were made generic |
-| session-flow | `test_flow.sh`: 155 checks (order rules, refusals, gist, roll-up, relay and stale handoffs, token hook, settings, every opener, clean env for launched terminals, the lock, doctor). `claude plugin test`: 12 checks of the band and the pane. `claude plugin validate`: passes. Fresh-user install (empty config, plugin from the marketplace, `flow doctor`, a full job with FLOW_DRY and with the print opener, a subtask relayed twice) passed. Live runs in iTerm2 and Terminal.app passed. tmux: covered by `test_flow.sh` only (not installed here). Desktop app: tested by hand |
+| session-flow | `test_flow.sh`: 302 checks (order rules, refusals, gist, roll-up, relay and stale handoffs, token hook, settings, every opener, clean env for launched terminals, the lock, doctor incl. the benAI mods warning). `claude plugin test`: 77 checks of the band, its modules and the pane's tabs (Jobs, This chat, Replay, Settings). `claude plugin validate`: passes. Fresh-user install (empty config, plugin from the marketplace, `flow doctor`, a full job with FLOW_DRY and with the print opener, a subtask relayed twice) passed. Live runs in iTerm2 and Terminal.app passed. tmux: covered by `test_flow.sh` only (not installed here). Desktop app: tested by hand |
 | session-closeout | In use |
 | session-sort | Move script tested (8 checks: move, skip list both ways, bad input, queue while running, move after end); a real chat moved by the SessionEnd hook 4 s after /exit. One-chat-one-job check: 7 of 7 sample asks sorted right (same job, small, new skill, housekeeping, new project, unrelated research) with the CLAUDE.md line added; with the skill alone and no place rule, it mixed up the projects folder and Common, so add the line. Sorting real past chats is still to be tried |
 

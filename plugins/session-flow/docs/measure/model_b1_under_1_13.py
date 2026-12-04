@@ -23,7 +23,7 @@ def field(s, k):
     return m.group(1).strip() if m else ""
 
 root = open(os.path.join(NOTES, "NOTE.md"), encoding="utf-8").read()
-root_type = field(root, "type") or "feat"
+root_type = field(root, "type") or "feature"  # B1 is feat[B1]; the type key is "feature"
 ROUTE = {}
 for f in sorted(glob.glob(os.path.join(NOTES, "*", "NOTE.md"))):
     s = open(f, encoding="utf-8").read()

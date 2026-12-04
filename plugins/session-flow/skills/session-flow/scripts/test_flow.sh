@@ -694,10 +694,13 @@ MT=$($FLOW add "$MJ" "Tests" --type test --size S 2>/dev/null)
 has "$MT" "suggested: sonnet/low (test, S)" "router: --size overrides the guess"
 MW=$($FLOW add "$MJ" "Arch" --task "Design the module layout." 2>/dev/null)
 has "$MW" "suggested: opus/medium (feat, design, L)" "router: a design step is Opus · medium"
+MS=$($FLOW add "$MJ" "Spec" --task "Design: docs/router.md (read it first). Change flow.py and pane.tsx to add the picker. Done when test_flow.sh passes." 2>/dev/null)
+has "$MS" "suggested: sonnet/medium (feat, M, specified)" "router: a specified feature part is Sonnet; a design doc to read is no design job"
+python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; t='Change src/a.py so it works. '*60 + 'Done when tests pass.'; assert flow.suggest('feature', t)[:3] == ('sonnet', 'medium', 'M'), flow.suggest('feature', t); assert flow.guess_size('Build (1) a (2) b (3) c (4) d in src/x.py', 'feature') == 'L'" && ok "router: a long Task is not L by length; 4 parts are L" || bad "router: size by length"
 MP=$($FLOW add "$MJ" "Picked" --type chore --model opus --effort high 2>/dev/null)
 grep -q "^model: opus$" "$MP" && grep -q "^effort: high$" "$MP" && ok "router: add --model/--effort stores a pick" || bad "router add pick"
 $FLOW add "$MJ" "Bad" --model gpt4 >/dev/null 2>&1 && bad "router: a bad --model is refused" || ok "router: a bad --model is refused"
-[ ! -d "$(dirname "$MJ")/7-bad" ] && ok "router: a refused add leaves no folder" || bad "router: refused add left a folder"
+[ ! -d "$(dirname "$MJ")/8-bad" ] && ok "router: a refused add leaves no folder" || bad "router: refused add left a folder"
 python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; assert flow.suggest('docs', 'Update docs/all-in-one-design.md wording.')[:2] == ('haiku', 'medium'), flow.suggest('docs', 'Update docs/all-in-one-design.md wording.')" && ok "router: a file name is not a design word" || bad "router: file name counted as design"
 out=$($FLOW model "$MD"); echo "$out" | grep -q "Suggested: Haiku 5.5 · medium" && ok "model: shows the suggestion" || bad "model show: $out"
 out=$($FLOW model "$MD" sonnet); echo "$out" | grep -q "Model: Sonnet 5.5 · medium (picked; suggested Haiku 5.5 · medium)" && ok "model: a pick with no effort takes medium" || bad "model pick: $out"

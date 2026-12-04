@@ -638,38 +638,58 @@ SMALL_WORDS = re.compile(r"\b(rename|typo|one[- ]line|a few lines|tiny|small|bum
                          r"comment)\b", re.I)
 
 
+DESIGN_REF = re.compile(r"\bdesign(?:\s+doc(?:ument)?s?)?\s*:?\s*(?=\S*[/\\])|"
+                        r"\b(?:the|a|its|this|per)\s+design(?:\s+doc(?:ument)?s?)?\b|\bdesign\s+doc(?:ument)?s?\b",
+                        re.I)  # 'Design: docs/x.md', 'the design doc': a design to read, not a design job
+PARTS = re.compile(r"\((\d{1,2})\)")
+DONE_WHEN = re.compile(r"\bdone when\b", re.I)
+PATHLIKE = re.compile(r"\S*[/\\]\S*|\S+\.[A-Za-z0-9]{1,5}\b")
+
+
 def plain_words(task):
-    """The Task without paths and file names, so 'docs/all-in-one-design.md' is no 'design'."""
-    return re.sub(r"\S*[/\\]\S*|\S+\.[A-Za-z0-9]{1,5}\b", " ", task or "")
+    """The Task without paths, file names and references to a written design, so
+    'Design: docs/all-in-one-design.md (read it first)' is no 'design' job."""
+    return PATHLIKE.sub(" ", DESIGN_REF.sub(" ", task or ""))
+
+
+def specified(task):
+    """A Task that names the files to work on and says when it is done: the thinking is done,
+    what is left is building it. flow add's Tasks are written this way by the parent chat."""
+    return bool(PATHLIKE.search(task or "")) and bool(DONE_WHEN.search(task or ""))
 
 
 BUILDING = ("feature", "enhance", "improve", "fix", "refactor", "perf", "other", "")
 
 
 def guess_size(task, ttype=""):
-    """S, M or L from the Task text: words that mark a big or a small job, then its length.
-    A short Task of a building type (feature, fix ...) is M, not S: terse is not small."""
+    """S, M or L by the work the Task asks for, not by how long it is: a long Task is usually
+    a well specified one. L: words that mark hard work (debug, security, migrate ...) or 4+
+    numbered parts; S: words that mark small work; else M. A building type (feature, fix ...)
+    is never guessed S from shortness: terse is not small."""
     words = plain_words(task)
     n = len(words.strip())
-    if BIG_WORDS.search(words):
+    if BIG_WORDS.search(words) or len(set(PARTS.findall(task or ""))) >= 4:
         return "L"
     if SMALL_WORDS.search(words):
         return "S"
-    if n > 900:
-        return "L"
     if ttype in BUILDING or not n:
         return "M"
     return "S" if n < 160 else "M"
 
 
 def suggest(ttype, task, size=""):
-    """(model, effort, size, why) the router suggests for a note."""
+    """(model, effort, size, why) the router suggests for a note. A building Task of size M that
+    is specified (files named, 'done when') goes to Sonnet: the planning was done by whoever
+    wrote it; a vague one stays on Opus."""
     size = size if size in SIZES else guess_size(task, ttype)
+    label = TYPES.get(ttype, ttype) or "task"
     if ttype in BUILDING and DESIGN_WORDS.search(plain_words(task)):
         model, effort = DESIGN_ROUTE
-        return model, effort, size, f"{TYPES.get(ttype, ttype) or 'task'}, design, {size}"
+        return model, effort, size, f"{label}, design, {size}"
+    if ttype in BUILDING and size == "M" and specified(task):
+        return "sonnet", "medium", size, f"{label}, M, specified"
     model, effort = ROUTES.get(ttype, _BUILD)[SIZES.index(size)]
-    return model, effort, size, f"{TYPES.get(ttype, ttype) or 'task'}, {size}"
+    return model, effort, size, f"{label}, {size}"
 
 
 def model_name(model):

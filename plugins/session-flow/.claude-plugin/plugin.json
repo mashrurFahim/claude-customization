@@ -1,6 +1,6 @@
 {
   "name": "session-flow",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "description": "One job per chat, with notes that roll up: split work into subtasks that run one at a time in fresh sessions, hand off at the token limit, and a band above the prompt for any step it can't do by itself",
   "author": {
     "name": "mashrurFahim"

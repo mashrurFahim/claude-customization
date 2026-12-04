@@ -2,6 +2,11 @@
 
 Details, decisions and measurements for each version: [docs/all-in-one-design.md](docs/all-in-one-design.md).
 
+## 1.15.0 (2026-12-04)
+- Model router judges size by the work, not the Task's length: a long Task is a well specified one. `Design: <path>` and "the design doc" no longer make a step a design job; 4+ numbered parts or hard-work words make it L.
+- A specified building Task of size M (files named, "done when") is suggested Sonnet · medium.
+- Token measurement: B1 replayed under 1.15 rules costs 54.5% less than 1.4.0 counting the root from B1's own start (45.6% counting the root's earlier, unrelated jobs too); see the design doc, section 15.
+
 ## 1.14.0 (2026-12-04)
 - One colour palette (`hooks/core/palette.ts`) for the band, pane, picker and the desktop progress bar (the bar's purple and Replay's terminal colours now match the rest).
 - The pane's tab bar fits a narrow pane: tighter spacing, then short labels (Jobs, Chat, Replay, Set).

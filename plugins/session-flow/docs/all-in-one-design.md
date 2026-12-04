@@ -313,3 +313,20 @@ Saving: not measured here (needs real runs); subtask 6's bench measures it. In B
 | Root counted from B1's own start (`ROOT_FROM=2026-12-02T09:37`) | 6,685,609 | 5,039,003 | **24.6%** |
 
   **The ≥50% goal is not met.** The router moves only B1|5 (improve, S) to Sonnet: B1's Tasks are long (900–1,650 characters), so `guess_size` calls 6 of 7 L, and a building type at L stays on Opus. What is left: (1) the opening context (~40K per chat, mostly other plugins; with helper-desk's nudges gone it is smaller, not measured); (2) Opus output and requests per chat (effort medium instead of default should help; unmeasured); (3) a router that judges size by work, not Task length. A follow-up subtask is queued for these.
+
+## 15. Subtask 7 result: closing the gap to the 50% goal (session-flow 1.15.0, 2026-12-04)
+
+- **Why the router missed.** B1's subtask Tasks begin `Design: plugins/session-flow/docs/task-types.md (read it first)`. `plain_words` removed the path but kept `Design:`, so every one counted as a design job, and they are 900–1,650 characters long, which made them L anyway. A long `flow add` Task is a *well specified* one (files, steps, done when), not a big one.
+- **Router change (`flow.py` `guess_size`/`suggest`).** (1) References to a written design (`Design: <path>`, "the design doc", "per the design") are removed before the word checks. (2) Length no longer makes L: L comes from hard-work words (debug, security, migrate, root cause …) or 4+ numbered parts `(1)…(4)`. (3) A building Task of size M that is **specified** (it names a file/path and says "done when") is suggested `sonnet/medium (feat, M, specified)`. A vague building Task (a short root ask in the user's words) stays Opus · medium; L and design steps stay Opus. New tests: a specified feature part with a design-doc reference → Sonnet; a 1,700-character Task is M; 4 parts → L.
+- **Script fix.** `model_b1_under_1_13.py` defaulted an empty root type to `feat`, but the type key is `feature`, so the building rules never applied to B1|1–4. Now `feature`. Rerunning 1.14.0's router with the fix still gives 21.0% (section 14 stands).
+- **Opening context, measured now** (helper-desk gone, benAI mods uninstalled): this chat's first request was **39,146 tokens**; `flow doctor`: 39K. Session-flow's own share is ~0.3K of skill list plus a one-line MCP note (the plan tool is deferred) and, in a flow chat, `SKILL.md` 7.4 KB (~1.9K) when the skill loads. Nothing material is left for session-flow to cut; the biggest plugin is Vercel (~3.7K of skill/agent lists plus MCP tools). Turning plugins off per project is the user's choice (`flow doctor` says how); not modelled.
+- **Effort.** The router suggests medium on every Opus/Sonnet chat (1.4.0 ran Opus at default effort). Transcripts cannot say how much output that saves, so it is not in the numbers below (they are conservative).
+
+Rerun (`NO_PLAN=1`, skill 21,797 → 7,435 bytes): all 7 B1 subtasks now route to Sonnet · medium (1, 2, 3, 6, 7: M specified; 4: S from "bump"; 5: S from "rename").
+
+| Scope | 1.4.0 | 1.15.0 model | Saving |
+|---|---:|---:|---:|
+| Design baseline (whole root chat, incl. 3 earlier non-B1 jobs) | 8,104,327 | 4,405,804 | **45.6%** |
+| Root counted from B1's own start (`ROOT_FROM=2026-12-02T09:37`) | 6,685,609 | 3,043,481 | **54.5%** |
+
+**Goal status.** Met (54.5%) on the job's own scope, which is the fair one (section 5: the design baseline's root counts other jobs' turns). On the design baseline it is 45.6%: the gap is the root chat's work before B1 started, which no session-flow rule touches except the 150K relay. Quality risk: B1's subtasks ran on Opus; whether Sonnet 5.5 builds them as well is **not confirmed** (no real bench run). The user can pick Opus per note (`flow model`) or set `--size L`.

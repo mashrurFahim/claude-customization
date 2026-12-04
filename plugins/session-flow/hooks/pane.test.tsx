@@ -13,7 +13,7 @@ const FIX = '/home/u/proj/.session-flow-note/job/1-build/1-toggle/NOTE.md'
 const SOLO = '/home/u/proj/.session-flow-note/login-timeout/NOTE.md'
 
 const node = (o: Record<string, unknown>) => ({
-  label: '', type: 'feature', started: '2026-12-01', hidden: false,
+  label: '', type: 'feature', code: '', title: '', started: '2026-12-01', hidden: false,
   folder: '/home/u/proj', status: 'pending', verdict: 'pending', waitingOn: 0,
   sessions: [], done: 0, total: 1, startable: false, children: [], ...o,
 })
@@ -26,18 +26,18 @@ const TREE = (firstDone: boolean, hidden: Set<string> = new Set()) => ({
     name: 'proj',
     path: '/home/u/proj',
     jobs: [node({
-      name: 'The job', note: ROOT, hidden: hidden.has(ROOT), status: 'waiting', verdict: 'waiting', waitingOn: 2, total: 4,
+      name: 'The job', code: 'A1', note: ROOT, hidden: hidden.has(ROOT), status: 'waiting', verdict: 'waiting', waitingOn: 2, total: 4,
       done: firstDone ? 1 : 0,
       sessions: [{ id: SID, iterm: '', verdict: 'waiting' }],
       children: [
-        node({ label: '1', name: 'Build it', note: RUNNING,
+        node({ label: '1', name: 'Build it', code: 'A1|1', note: RUNNING,
           status: firstDone ? 'done' : 'working', verdict: firstDone ? 'finished' : 'running',
           done: firstDone ? 1 : 0, sessions: [{ id: OTHER, iterm: 'TAB', verdict: firstDone ? 'finished' : 'running' }],
-          children: [node({ label: '1.1', type: 'fix', name: 'Toggle forgets choice', note: FIX })] }),
-        node({ label: '2', name: 'Write docs', note: NEXT, startable: firstDone }),
+          children: [node({ label: '1.1', type: 'fix', code: 'A1|1|1', name: 'Toggle forgets choice', note: FIX })] }),
+        node({ label: '2', type: 'docs', code: 'A1|2', name: 'Write docs', note: NEXT, startable: firstDone }),
       ],
     }), node({
-      name: 'Login timeout', type: 'fix', note: SOLO, hidden: hidden.has(SOLO), status: 'done', verdict: 'finished', done: 1,
+      name: 'Login timeout', type: 'fix', code: 'A2', title: 'fix[A2]: Login timeout', note: SOLO, hidden: hidden.has(SOLO), status: 'done', verdict: 'finished', done: 1,
       sessions: [{ id: 'aaaaaaaa-0000-0000-0000-000000000000', iterm: '', verdict: 'finished' }],
     })],
   }],
@@ -215,20 +215,21 @@ test('with the pane set to off, flow.py is never asked for the tree', { options:
   expect(runs.some(r => r.includes('tree'))).toBe(false)
 })
 
-test('a feature gets a dated section with its mother session; fixes show their prefix', async ($, on) => {
+test('a feature gets a coded, dated section with its mother session; rows show prefix and task code', async ($, on) => {
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const all = await texts(ui)
-  expect(all).toContain('The job · 2026-12-01')
-  expect(all).toContain('feat: The job')
-  expect(all).toContain('feat: Build it')
-  expect(all).toContain('fix: Toggle forgets choice')
+  expect(all).toContain('[A1] The job · 2026-12-01')
+  expect(all).toContain('feat[A1]: The job')
+  expect(all).toContain('feat[A1|1]: Build it')
+  expect(all).toContain('fix[A1|1|1]: Toggle forgets choice')
+  expect(all).toContain('docs[A1|2]: Write docs')
   // A standalone fix has no section of its own, and stays listed when finished.
-  expect(all).toContain('fix: Login timeout')
+  expect(all).toContain('fix[A2]: Login timeout')
   expect(all).not.toContain('Login timeout · ')
-  expect(all.indexOf('The job · 2026-12-01')).toBeLessThan(all.indexOf('fix: Login timeout'))
+  expect(all.indexOf('[A1] The job · 2026-12-01')).toBeLessThan(all.indexOf('fix[A2]: Login timeout'))
   await ui.unmount()
 })
 
@@ -249,14 +250,14 @@ test('Remove section hides it from the pane only; it can be shown again', async 
 
   const gone = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const after = await texts(gone)
-  expect(after).not.toContain('feat: Build it')
+  expect(after).not.toContain('feat[A1|1]: Build it')
   expect(after).toContain('1 removed from the pane')
-  expect(after).toContain('fix: Login timeout')
+  expect(after).toContain('fix[A2]: Login timeout')
   await gone.press({ key: 'tree-hidden' })
   await gone.unmount()
 
   const listed = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await texts(listed)).toContain('The job · 2026-12-01')
+  expect(await texts(listed)).toContain('[A1] The job · 2026-12-01')
   await listed.press({ key: `tr:§${ROOT}` })
   await listed.unmount()
   const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -267,7 +268,7 @@ test('Remove section hides it from the pane only; it can be shown again', async 
 
   const back = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const shown = await texts(back)
-  expect(shown).toContain('feat: Build it')
+  expect(shown).toContain('feat[A1|1]: Build it')
   expect(shown).not.toContain('removed from the pane')
   await back.unmount()
 })
@@ -284,7 +285,7 @@ test('a standalone fix can be removed from the pane from its own row', async ($,
   expect(runs.find(r => r.includes('hide'))?.slice(-2)).toEqual(['hide', SOLO])
   await box.unmount()
   const after = await texts(await $.ui.mount({ ...PANE, surface: 'terminal' }))
-  expect(after).not.toContain('fix: Login timeout')
+  expect(after).not.toContain('fix[A2]: Login timeout')
   expect(after).toContain('1 removed from the pane')
 })
 

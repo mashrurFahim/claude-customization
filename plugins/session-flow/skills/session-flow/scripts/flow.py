@@ -3,16 +3,17 @@
 
 Every "what runs next" decision is made here, never by Claude, so the order is always the same.
 
-  flow.py new <project-root> <job name> --type feature|fix|improve [--task TEXT]
+  flow.py new <project-root> <job name> --type <type> [--task TEXT]
         Start a job: <project>/.session-flow-note/<job>/NOTE.md. Prints the note path.
-        The type is stored in the note's "type:" header; its chat is named "feat: <job>",
-        "fix: <job>" or "improve: <job>".
+        Types: feature (feat), fix, improve, enhance, refactor, docs, test, perf, style, build,
+        ci, chore, revert, other. The type is stored in the note's "type:" header, the job's
+        task code (A1, A2, ... B1) in "code:"; its chat is named "feat[A1]: <job>".
   flow.py claim <note>
         The running session takes this note (records its session id and terminal tab).
-  flow.py add <note> <subtask name> [--type feature|fix|improve] [--task TEXT]
+  flow.py add <note> <subtask name> [--type <type>] [--task TEXT]
         Add the next subtask (a child note, status pending) under <note>. Prints its path.
-        With no --type it takes the root's type (a feature's subtasks are "feat:").
-        A done note takes only a fix or an improvement (--type fix|improve); it stays done.
+        With no --type it takes the root's type (a feature's subtasks are "feat[A1|1]:").
+        A done note takes any type but feature (a fix, an improvement ...); it stays done.
   flow.py split <note>
         <note> waits; its first unfinished subtask starts in a new session. A done note
         does not wait (it stays done): its fix or improvement just starts.
@@ -59,8 +60,8 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
   flow.py hook-stop
         Stop hook: at the token limit, makes the session hand off (once).
   flow.py hook-title
-        SessionStart / UserPromptSubmit hook: names a chat that owns a note "feat: <job>",
-        "fix: <job>" or "improve: <job>" (hookSpecificOutput.sessionTitle).
+        SessionStart / UserPromptSubmit hook: names a chat that owns a note "feat[A1]: <job>",
+        "fix[A1|2]: <name>" and so on (hookSpecificOutput.sessionTitle).
   flow.py tokens <transcript.jsonl>
         Print the context size of a chat.
   flow.py reap
@@ -108,10 +109,18 @@ IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
 
 DRY = os.environ.get("FLOW_DRY") == "1"
-FIELDS = ["job", "type", "status", "session", "handovers", "iterm", "folder", "started", "updated"]
-# Task types, Git commit style: the type is stored in the note header and prefixes session names.
-TYPES = {"feature": "feat", "fix": "fix", "improve": "improve"}
-TYPE_ALIASES = {"feat": "feature", "improvement": "improve"}
+FIELDS = ["job", "type", "code", "status", "session", "handovers", "iterm", "folder", "started", "updated"]
+# Task types, Git commit style (Conventional Commits, plus improve, enhance and other): the type
+# is stored in the note header and prefixes session names. Common ones first.
+TYPES = {"feature": "feat", "fix": "fix", "improve": "improve", "enhance": "enhance",
+         "refactor": "refactor", "docs": "docs", "test": "test", "perf": "perf", "style": "style",
+         "build": "build", "ci": "ci", "chore": "chore", "revert": "revert", "other": "other"}
+TYPE_ALIASES = {"feat": "feature", "improvement": "improve", "enhancement": "enhance",
+                "performance": "perf", "doc": "docs", "documentation": "docs", "tests": "test"}
+TYPE_LIST = "|".join(TYPES)
+# Task codes: each job root in a project gets one (A1..A9, B1..B9, ..., Z9, AA1, ...) in start
+# order, kept once given ("code:" header). A subtask's code adds its position: A1|2|1.
+CODE_RE = re.compile(r"^[A-Z]+[1-9]$")
 SECTIONS = ["Task", "Gist in", "Work", "Result", "Gist out", "Children's results", "Handoff"]
 OPENERS = ("auto", "iterm", "terminal", "tmux", "print")
 FORCE_TERMINAL = False  # open-step: the band says this chat is drawn in a terminal
@@ -404,6 +413,11 @@ class Note:
         self.meta["updated"] = now()
 
     def save(self):
+        if not self.meta.get("code"):
+            # Keep a code another Note object gave this root since it was read.
+            disk = read_meta(self.path) or {}
+            if disk.get("code"):
+                self.meta["code"] = disk["code"]
         keys = FIELDS + [k for k in self.meta if k not in FIELDS]
         head = "\n".join(f"{k}: {self.meta.get(k, '')}" for k in keys)
         write_atomic(self.path, f"---\n{head}\n---\n{self.body}")
@@ -464,24 +478,116 @@ class Note:
         return self["folder"] or self.project()
 
     def title(self):
-        return f"{self.label() or 'root'} {self.name}"
+        return f"{self.code() or self.label() or 'root'} {self.name}"
+
+    def ttype(self):
+        """Its own type, else its parent's (a note made before types, or by hand)."""
+        n = self
+        while n is not None:
+            t = task_type(n["type"])
+            if t:
+                return t
+            n = n.parent()
+        return ""
+
+    def code(self):
+        """Its task code: 'A1' for a job's root, 'A1|2|1' for subtask 2.1. A root with no code
+        yet (made before codes) gets one now, with the other roots of its project."""
+        r = self.root()
+        rc = r["code"]
+        if not CODE_RE.match(rc):
+            with contextlib.suppress(Exception, SystemExit):
+                ensure_codes(os.path.dirname(r.dir))
+                rc = (read_meta(r.path) or {}).get("code", "")
+            if not CODE_RE.match(rc or ""):
+                rc = ""
+            if r is self:
+                self.meta["code"] = rc
+        return full_code(rc, self.label())
 
     def session_name(self):
-        """The chat's display name: 'feat: <job>', 'fix: <job>' or 'improve: <job>'
-        (just the job name for an older note with no type)."""
-        pre = TYPES.get(self["type"], "")
-        return f"{pre}: {self.name}" if pre else self.name
+        """The chat's display name: 'feat[A1]: <job>', 'fix[A1|2]: <name>' and so on
+        ('[A1] <job>' for an older note with no type)."""
+        return chat_name(self.ttype(), self.code(), self.name)
 
 
 def task_type(value):
-    """A --type value -> feature | fix | improve, or '' when it is not one of them."""
+    """A --type value -> one of TYPES (aliases allowed), or '' when it is not one of them."""
     v = (value or "").strip().lower()
     v = TYPE_ALIASES.get(v, v)
     return v if v in TYPES else ""
 
 
+def code_for(i):
+    """0 -> A1, 8 -> A9, 9 -> B1, ..., 233 -> Z9, 234 -> AA1."""
+    letters, n = "", i // 9
+    while True:
+        letters = chr(65 + n % 26) + letters
+        n = n // 26 - 1
+        if n < 0:
+            break
+    return f"{letters}{i % 9 + 1}"
+
+
+def code_index(code):
+    """The inverse of code_for, or -1 for a bad code."""
+    if not CODE_RE.match(code or ""):
+        return -1
+    n = 0
+    for ch in code[:-1]:
+        n = n * 26 + (ord(ch) - 64)
+    return (n - 1) * 9 + int(code[-1]) - 1
+
+
+def full_code(root_code, label):
+    """'A1' + '2.1' -> 'A1|2|1' ('' when the root has no code)."""
+    if not root_code:
+        return ""
+    return "|".join([root_code] + label.split(".")) if label else root_code
+
+
+def chat_name(ttype, code, name):
+    """'feat[A1|2]: <name>'; with no type '[A1|2] <name>'; with neither just the name."""
+    pre, tag = TYPES.get(ttype, ""), f"[{code}]" if code else ""
+    return f"{pre}{tag}: {name}" if pre else f"{tag} {name}".strip()
+
+
+def section_title(code, name, started):
+    """A feature's section in the pane and in the desktop sidebar step."""
+    t = f"[{code}] {name}" if code else name
+    return f"{t} · {started[:10]}" if started else t
+
+
+def ensure_codes(base):
+    """Give every job root in one .session-flow-note folder a code. A code is kept once given;
+    roots with none (new, or made before codes) get the next codes, in start order."""
+    if not os.path.isdir(base):
+        return
+    with notes_lock(base):
+        used, missing = [], []
+        for e in os.scandir(base):
+            p = os.path.join(e.path, "NOTE.md")
+            if not e.is_dir() or not os.path.isfile(p):
+                continue
+            meta = read_meta(p)
+            if meta is None:
+                continue
+            i = code_index(meta.get("code", ""))
+            if i >= 0:
+                used.append(i)
+            else:
+                missing.append((meta.get("started", ""), e.name, p))
+        nxt = max(used) + 1 if used else 0
+        for _, _, p in sorted(missing):
+            with contextlib.suppress(Exception, SystemExit):
+                n = Note(p)
+                n.meta["code"] = code_for(nxt)
+                n.save()
+                nxt += 1
+
+
 def new_note_text(job, folder, task="", status="pending", ttype=""):
-    meta = {"job": job, "type": ttype, "status": status, "session": "", "handovers": "", "iterm": "",
+    meta = {"job": job, "type": ttype, "code": "", "status": status, "session": "", "handovers": "", "iterm": "",
             "folder": folder, "started": now(), "updated": now()}
     head = "\n".join(f"{k}: {meta[k]}" for k in FIELDS)
     hints = {
@@ -624,6 +730,8 @@ def write_index(project):
     if not os.path.isdir(base):
         return
     open_jobs, done_jobs = [], []
+    with contextlib.suppress(Exception, SystemExit):
+        ensure_codes(base)
     for d in sorted(os.listdir(base)):
         p = os.path.join(base, d, "NOTE.md")
         if not os.path.isfile(p):
@@ -631,7 +739,8 @@ def write_index(project):
         n = Note(p)
         working = [x for x in walk(n) if x["status"] in ("working", "waiting")]
         where = working[-1] if working else n
-        line = f"- **{n.name}** ({n['started'][:10]}): [{d}/NOTE.md]({d}/NOTE.md)"
+        code = n.code()
+        line = f"- **{code + ' ' if code else ''}{n.name}** ({n['started'][:10]}): [{d}/NOTE.md]({d}/NOTE.md)"
         if n["status"] == "done":
             done_jobs.append(line + f", done {n['updated'][:10]}")
         else:
@@ -652,8 +761,7 @@ def walk(n):
 
 def tree(n, depth=0):
     mark = {"done": "x", "working": ">", "waiting": "~", "pending": " "}.get(n["status"], "?")
-    lab = n.label()
-    print(f"{'  ' * depth}[{mark}] {lab + ' ' if lab else ''}{n.name} ({n['status']})")
+    print(f"{'  ' * depth}[{mark}] {n.session_name()} ({n['status']})")
     for c in n.children():
         tree(c, depth + 1)
 
@@ -1366,8 +1474,8 @@ NOTE_IN_PROMPT = re.compile(r"Run the session-flow skill\. Your note: (\S+NOTE\.
 
 
 def hook_title():
-    """SessionStart / UserPromptSubmit hook: name a chat that owns a note 'feat: <job>' (or fix:,
-    improve:). On UserPromptSubmit only when the prompt names the note, or once per chat, so a
+    """SessionStart / UserPromptSubmit hook: name a chat that owns a note 'feat[A1]: <job>' (or
+    fix[A1|2]:, docs[B1]: ...). On UserPromptSubmit only when the prompt names the note, or once per chat, so a
     name the user gives the chat later is kept."""
     try:
         data = json.load(sys.stdin)
@@ -1424,12 +1532,12 @@ def opt(args, name):
 
 def cmd_new(args):
     if len(args) < 2:
-        die("usage: new <project-root> <job name> --type feature|fix|improve [--task TEXT]", 2)
+        die(f"usage: new <project-root> <job name> --type {TYPE_LIST} [--task TEXT]", 2)
     folder, job = os.path.abspath(args[0]), args[1]
     task = opt(args, "--task")
     ttype = task_type(opt(args, "--type"))
     if not ttype:
-        die("new needs --type feature, fix or improve (ask the user which one it is)", 2)
+        die(f"new needs --type: one of {', '.join(TYPES)} (ask the user which one it is)", 2)
     if not os.path.isdir(folder):
         die(f"no such folder: {folder}", 2)
     nr = cfg()["note_root"]
@@ -1446,6 +1554,7 @@ def cmd_new(args):
         os.makedirs(d)
         p = os.path.join(d, "NOTE.md")
         write_atomic(p, new_note_text(job, folder, task, status="working", ttype=ttype))
+        ensure_codes(base)
         claim(Note(p))
         write_index(project)
     print(p)
@@ -1477,17 +1586,15 @@ def in_desktop():
 def sidebar_step(n):
     """The one sidebar step for the chat that owns <n> in the desktop app, or None.
     A plugin can't nest chats, so the band asks the user to: a child session is nested
-    under its parent's chat (inside the feature's section, if the user made one).
-    A job's own root (mother session, standalone fix or improvement) gets no step: None."""
-    parent, root = n.parent(), n.root()
+    under its parent's chat. The feature's dated section is shown in the job tree pane
+    only, so the step does not name it. A job's own root (mother session, standalone fix
+    or improvement) gets no step: None."""
+    parent = n.parent()
     if parent is None:
         return None
-    section = (f"{root.name} · {(root['started'] or '')[:10]}".rstrip(" ·")
-               if root["type"] == "feature" else "")
     under_ = parent.session_name()
-    where = f' (in the section "{section}")' if section else ""
     return {"kind": "sidebar", "title": n.title(), "name": under_, "note": n.path,
-            "text": f'In the sidebar, nest this chat under "{under_}"{where}.'}
+            "text": f'In the sidebar, nest this chat under "{under_}".'}
 
 
 def offer_sidebar(n, sid):
@@ -1530,22 +1637,23 @@ def cmd_claim(args):
 
 def cmd_add(args):
     if len(args) < 2:
-        die("usage: add <note> <subtask name> [--type feature|fix|improve] [--task TEXT]", 2)
+        die(f"usage: add <note> <subtask name> [--type {TYPE_LIST}] [--task TEXT]", 2)
     task = opt(args, "--task")
     raw = opt(args, "--type")
     ttype = task_type(raw)
     if raw and not ttype:
-        die("--type must be feature, fix or improve", 2)
+        die(f"--type must be one of {', '.join(TYPES)}", 2)
     with notes_lock(args[0]):
         n, name = Note(args[0]), args[1]
-        if n["status"] == "done" and ttype not in ("fix", "improve"):
-            # A finished note never reopens: it only takes a fix or an improvement, which runs,
-            # rolls its Result up into it, and leaves it done (and its ancestors untouched).
-            die("that note is done: it takes only a fix or an improvement "
-                "(add --type fix or --type improve)", 1)
+        if n["status"] == "done" and ttype in ("", "feature"):
+            # A finished note never reopens: it only takes a fix, an improvement or another
+            # non-feature type, which runs, rolls its Result up into it, and leaves it done
+            # (and its ancestors untouched).
+            die("that note is done: it takes only a fix, an improvement or another non-feature type "
+                "(add --type fix, --type improve, --type docs ...)", 1)
         # No --type: a subtask is part of its job, so it takes the root's type
         # (a feature's subtasks are 'feat:'). Older roots with no type give no prefix.
-        ttype = ttype or task_type(n.root()["type"])
+        ttype = ttype or n.root().ttype()
         nums = [int(os.path.basename(c.dir).split("-", 1)[0]) for c in n.children()]
         num = (max(nums) + 1) if nums else 1
         d = os.path.join(n.dir, f"{num}-{slug(name)}")
@@ -2209,20 +2317,24 @@ def trashed_ids():
     return out
 
 
-def tree_node(d, label, trash, parent_type=""):
+def tree_node(d, label, trash, parent_type="", root_code=""):
     meta = read_meta(os.path.join(d, "NOTE.md"))
     if meta is None:
         return None
     # A note with no type of its own (made before types, or by hand) takes its parent's.
     ttype = task_type(meta.get("type", "")) or parent_type
+    if not label:
+        root_code = meta.get("code", "") if CODE_RE.match(meta.get("code", "")) else ""
+    code = full_code(root_code, label)
+    name = meta.get("job", "") or os.path.basename(d)
     kids = []
     try:
         entries = sorted((int(e.name.split("-", 1)[0]), e.name) for e in os.scandir(d)
                          if e.is_dir() and re.match(r"^\d+-", e.name))
     except OSError:
         entries = []
-    for num, name in entries:
-        k = tree_node(os.path.join(d, name), f"{label}.{num}" if label else str(num), trash, ttype)
+    for num, sub in entries:
+        k = tree_node(os.path.join(d, sub), f"{label}.{num}" if label else str(num), trash, ttype, root_code)
         if k:
             kids.append(k)
     status, sid = meta.get("status", ""), meta.get("session", "")
@@ -2250,7 +2362,7 @@ def tree_node(d, label, trash, parent_type=""):
     if status == "waiting" and nxt and nxt["status"] == "pending" and not nxt["sessions"]:
         nxt["startable"] = True
     return {
-        "label": label, "name": meta.get("job", "") or os.path.basename(d),
+        "label": label, "name": name, "code": code, "title": chat_name(ttype, code, name),
         "type": ttype, "started": (meta.get("started", "") or "")[:10],
         "note": os.path.join(d, "NOTE.md"), "folder": meta.get("folder", ""),
         "status": status, "verdict": verdict,
@@ -2307,6 +2419,8 @@ def build_tree(roots, labels=None):
             except OSError:
                 continue
             hidden = hidden_jobs(base)
+            with contextlib.suppress(Exception, SystemExit):
+                ensure_codes(base)
             for name in names:
                 try:
                     node = tree_node(os.path.join(base, name), "", trash)

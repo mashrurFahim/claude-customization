@@ -1476,18 +1476,14 @@ def in_desktop():
 
 def sidebar_step(n):
     """The one sidebar step for the chat that owns <n> in the desktop app, or None.
-    A plugin can't make sidebar sections or nest chats, so the band asks the user to.
-    A feature's mother session: make the section '<feature> · YYYY-MM-DD' and move in.
-    A child session: nest under its parent's chat (inside the feature's section, if any).
-    A standalone fix or improvement (a root that is not a feature) has no section: None."""
+    A plugin can't nest chats, so the band asks the user to: a child session is nested
+    under its parent's chat (inside the feature's section, if the user made one).
+    A job's own root (mother session, standalone fix or improvement) gets no step: None."""
     parent, root = n.parent(), n.root()
+    if parent is None:
+        return None
     section = (f"{root.name} · {(root['started'] or '')[:10]}".rstrip(" ·")
                if root["type"] == "feature" else "")
-    if parent is None:
-        if not section:
-            return None
-        return {"kind": "sidebar", "title": n.title(), "name": section, "note": n.path,
-                "text": f'Make a sidebar section "{section}" and move this chat into it.'}
     under_ = parent.session_name()
     where = f' (in the section "{section}")' if section else ""
     return {"kind": "sidebar", "title": n.title(), "name": under_, "note": n.path,

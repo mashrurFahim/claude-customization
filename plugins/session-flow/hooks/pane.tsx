@@ -24,6 +24,17 @@ import type { FlowCtx } from './shared'
 // "N removed" row lists them again with Show section again (`flow.py unhide`).
 // The install question "Job tree pane" (option tree_pane): auto opens the pane by itself when
 // this chat is part of a job, manual only with /flow-tree, off never.
+// Auto-open, right when the chat starts, for every chat session-flow makes or claims:
+// - a session-flow first message ("Run the session-flow skill. Your note: ..."), which every
+//   subtask, fix, relay successor and woken parent gets: the pane opens in prompt.submit,
+//   before the turn runs. A prompt the person entered counts as asked, so the pane is placed
+//   at any width (an unasked open waits undrawn below 144 terminal columns, 110 once asked).
+// - a new job's root (or a chat that claims a note later): right after a Bash call that runs
+//   `flow.py new` or `flow.py claim`, the tree is read again and the pane opens.
+// - session start: one read, for a chat that already owns a live note (a resumed one).
+// The 5 s timer only refreshes a pane that is shown; it is not what opens it. If an open
+// waits undrawn (a narrow terminal), one toast says how to show it. Once per chat: a pane the
+// person closes stays closed.
 
 const PANE = 'session-flow-tree'
 const TITLE = 'Session flow'
@@ -55,6 +66,13 @@ let surface = 'terminal'
 let busy = false
 let timer: unknown
 let autoOpened = false
+
+/** The first message flow.py gives every chat it opens or wakes. */
+const FLOW_PROMPT = /Run the session-flow skill\. Your note: \S+NOTE\.md/
+/** A shell command that makes or claims a note for this chat. */
+const CLAIMS = /flow\.py['"]?\s+(?:new|claim)\b/
+export const isFlowPrompt = (text: string) => FLOW_PROMPT.test(text)
+export const claimsNote = (command: string) => CLAIMS.test(command)
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
@@ -179,13 +197,18 @@ async function readTree($: EngineInterface, force = false) {
     const cur = await read($, treeAtom)
     if (!cur || JSON.stringify(cur.projects) !== JSON.stringify(tree.projects)) await update($, treeAtom, () => tree)
     // auto: open by itself once, when this chat works on a note.
-    if (mode === 'auto' && !autoOpened && allNodes(tree).some(n => n.sessions.some(s => s.id === ctx.sid && isLive(s.verdict)))) {
-      autoOpened = true
-      await $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
-    }
+    if (allNodes(tree).some(n => n.sessions.some(s => s.id === ctx.sid && isLive(s.verdict)))) await autoOpen($)
   } finally {
     busy = false
   }
+}
+
+/** auto: opens the pane once per chat; says how to show it if it waits undrawn. */
+async function autoOpen($: EngineInterface) {
+  if (mode !== 'auto' || autoOpened) return
+  autoOpened = true
+  const r = await $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
+  if (r && !r.isPlaced) $.ui.toast('The Session flow pane is open but waits for a wider window: type /flow-tree to show it now.')
 }
 
 const say = ($: EngineInterface, text: string) => update($, saidAtom, () => text)
@@ -312,6 +335,24 @@ export const registerPane = (on: Parameters<Register>[0]) => {
     if (mode === 'off') return { text: 'The job tree pane is off (session-flow setting "Job tree pane").' }
     await openPane($)
     return { text: 'Opened the Session flow pane.' }
+  })
+
+  // A session-flow first message: open the pane before the turn runs (asked, any width).
+  on('prompt.submit', async ($, e, next) => {
+    if (mode === 'auto' && !autoOpened && isFlowPrompt(String(e.text ?? ''))) {
+      await autoOpen($).catch(() => undefined)
+      void readTree($, true).catch(() => undefined)
+    }
+    return next(e)
+  })
+
+  // `flow.py new` / `flow.py claim` just gave this chat a note: read the tree now.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const result = await next(e)
+    if (mode === 'auto' && !autoOpened && claimsNote(String(e.command ?? ''))) {
+      await readTree($, true).catch(() => undefined)
+    }
+    return result
   })
 
   on('ui.press', { plugin: 'session-flow', element: 'tree-go' }, async ($, e) => {

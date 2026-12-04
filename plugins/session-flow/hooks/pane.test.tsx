@@ -61,7 +61,9 @@ const ran = (exitCode: number, stdout = '') => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
 })
 
-type Answers = { goto?: [number, string]; start?: [number, string]; firstDone?: boolean }
+// mine: false while this chat owns no note yet (the tree then shows another chat's id).
+// placed: what ui.open answers (false: it waits undrawn, as on a narrow terminal).
+type Answers = { goto?: [number, string]; start?: [number, string]; firstDone?: boolean; mine?: () => boolean; placed?: boolean }
 
 function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) {
   const hidden = new Set<string>()
@@ -71,9 +73,15 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
   on('fs.exists', () => ({ value: false }))
   on('process.hookEnv', () => ({ value: {} }))
   on('clock.every', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    runs.push(['TOAST', String(e.text ?? e)])
+    return { value: undefined }
+  })
   on('ui.log', () => ({ value: undefined }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', () => {
+    runs.push(['OPEN'])
+    return { value: a.placed === false ? { isPlaced: false, reason: 'waits below 144 columns (80 now)' } : { isPlaced: true } }
+  })
   on('ui.panes', () => ({ value: [] }))
   on('command.register', () => ({ value: { command: 'flow-tree' } }))
   on('ui.copy', (_, e) => {
@@ -83,7 +91,10 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
   on('process.run', (_, e) => {
     runs.push([...e.argv])
     if (e.argv[1] === '--version') return ran(0, 'Python 3.12.0')
-    if (e.argv.includes('tree')) return ran(0, JSON.stringify(TREE(!!a.firstDone, hidden)))
+    if (e.argv.includes('tree')) {
+      const json = JSON.stringify(TREE(!!a.firstDone, hidden))
+      return ran(0, a.mine && !a.mine() ? json.split(SID).join('bbbbbbbb-0000-0000-0000-000000000000') : json)
+    }
     const h = e.argv.indexOf('hide')
     if (h >= 0) hidden.add(e.argv[h + 1] ?? '')
     const u = e.argv.indexOf('unhide')
@@ -94,6 +105,8 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
     return ran(0)
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', () => ({ result: {} }))
 }
 
 const texts = async (ui: { findAll: (q: { type: 'Text' }) => Promise<readonly { text: string }[]> }) =>
@@ -285,4 +298,63 @@ test('a subtask row offers no Remove section', async ($, on) => {
   const box = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await box.find({ key: 'tree-hide' })).toBeFalsy()
   await box.unmount()
+})
+
+const opens = (runs: string[][]) => runs.filter(r => r[0] === 'OPEN').length
+const FIRST = 'Run the session-flow skill. Your note: /home/u/proj/.session-flow-note/job/2-docs/NOTE.md\nStart this subtask.'
+
+test('a session-flow first message opens the pane before the turn, even before the claim', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, { mine: () => false })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  expect(opens(runs)).toBe(0)
+  await $.prompt.submit({ text: FIRST })
+  expect(opens(runs)).toBe(1)
+  // Once per chat: a second session-flow message (a wake) does not open it again.
+  await $.prompt.submit({ text: FIRST })
+  expect(opens(runs)).toBe(1)
+})
+
+test('an ordinary prompt does not open the pane', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, { mine: () => false })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Fix the login bug please.' })
+  expect(opens(runs)).toBe(0)
+})
+
+test('a new job: the pane opens right after flow.py new gives this chat a note', async ($, on) => {
+  const runs: string[][] = []
+  let mine = false
+  engine(on, runs, { mine: () => mine })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'ls -la' })
+  expect(opens(runs)).toBe(0)
+  mine = true
+  await $.tool.call({ tool: 'Bash', command: 'python3 "/x/skills/session-flow/scripts/flow.py" new "/home/u/proj" "Dark mode" --type feature' })
+  expect(opens(runs)).toBe(1)
+})
+
+test('a chat that already owns a live note opens the pane at session start', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'desktop', isInteractive: true })
+  expect(opens(runs)).toBe(1)
+})
+
+test('an open that waits undrawn says how to show the pane', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, { mine: () => false, placed: false })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: FIRST })
+  expect(runs.some(r => r[0] === 'TOAST' && r[1].includes('/flow-tree'))).toBe(true)
+})
+
+test('with the pane set to manual, nothing opens it by itself', { options: { tree_pane: 'manual' } }, async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: FIRST })
+  await $.tool.call({ tool: 'Bash', command: 'python3 flow.py claim "/home/u/proj/.session-flow-note/job/NOTE.md"' })
+  expect(opens(runs)).toBe(0)
 })

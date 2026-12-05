@@ -3,33 +3,36 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import { moduleOn } from '../core/config'
 import { drawReplay, opened as replayOpened, pressReplay, stepCount } from '../modules/replay'
-import { drawChat, pressChat, startChatTab } from './chat'
+import { drawDetails, pressChat, startChatTab, todoDrawer } from './chat'
 import { ACCENT, PANE, READY_TABS, TABS, TITLE, tabLayout } from './common'
 import { drawJobs, jobsBash, pressRow, readTree, registerJobs, startJobs } from './jobs'
 import { drawSettings, pressSettings } from './settings'
 
 // The one pane of the plugin, "Session flow" (/flow; /flow-tree stays as an alias), with tabs:
-//   Jobs       the project's job tree, with each note's model and effort (jobs.tsx)
-//   This chat  To-do, Helpers, Connectors, Context files, Skills, cost (chat.tsx)
+//   Task       only the job this chat belongs to: its name and status, its subtasks, and this
+//              chat's to-do list under this chat's row (folds); below, the chat details
+//              (Helpers, Connectors, Context files, Skills, cost; folded) (jobs.tsx, chat.tsx)
+//   All jobs   the project's whole job tree, with each note's model and effort (jobs.tsx)
 //   Replay     the last turn's edits, one diff at a time (modules/replay.tsx; off with modules.replay)
 //   Settings   on/off per module, the token limit, the router and the opener (settings.tsx)
-// The Jobs tab opens it by itself in a flow chat (tree_pane auto). Hide closes it and keeps it
+// The Task tab opens it by itself in a flow chat (tree_pane auto). Hide closes it and keeps it
 // from opening by itself in this chat until /flow; both the tab and Hide are kept in $.state.
 
 // Shared with jobs.tsx (same keys). Kept per chat in $.state.
-const tabAtom = atom({ plugin: 'session-flow', key: 'tab' } as const, 'jobs' as string)
+const tabAtom = atom({ plugin: 'session-flow', key: 'tab' } as const, 'task' as string)
 const hiddenAtom = atom({ plugin: 'session-flow', key: 'paneHidden' } as const, false)
 
-/** The tabs drawn now: the ready ones, minus Replay or This chat when their module is off. */
-const shownTabs = (): readonly string[] =>
-  READY_TABS.filter(t => (t !== 'replay' || moduleOn('replay')) && (t !== 'chat' || moduleOn('inventory')))
+/** The tabs drawn now: the ready ones, minus Replay when its module is off. */
+const shownTabs = (): readonly string[] => READY_TABS.filter(t => t !== 'replay' || moduleOn('replay'))
+/** Tabs that draw the job tree, so the tree is read when one is shown. */
+const treeTab = (tab: string) => tab === 'task' || tab === 'jobs'
 
-/** /flow [jobs|chat|replay|settings]: show the pane (and clear Hide), on the tab asked for. */
+/** /flow [task|jobs|replay|settings]: show the pane (and clear Hide), on the tab asked for. */
 async function openPane($: EngineInterface, tab?: string) {
   await update($, hiddenAtom, () => false)
   if (tab && shownTabs().includes(tab)) await update($, tabAtom, () => tab)
   await $.ui.open({ id: PANE, title: TITLE })
-  if ((await read($, tabAtom)) === 'jobs') void readTree($, true).catch(() => undefined)
+  if (treeTab(await read($, tabAtom))) void readTree($, true).catch(() => undefined)
 }
 
 async function hidePane($: EngineInterface) {
@@ -40,23 +43,29 @@ async function hidePane($: EngineInterface) {
 
 async function showTab($: EngineInterface, tab: string) {
   await update($, tabAtom, () => tab)
-  if (tab === 'jobs') void readTree($, true).catch(() => undefined)
+  if (treeTab(tab)) void readTree($, true).catch(() => undefined)
 }
 
 /** Called from the plugin's one session.start hook (register.tsx). */
 export async function startPane($: EngineInterface, options: PluginOptions) {
-  await $.command.register({ name: 'flow', description: 'Show the Session flow pane: this project\'s jobs, and what this chat used' })
+  await $.command.register({ name: 'flow', description: 'Show the Session flow pane: this chat\'s task and to-do, and all jobs of the project' })
   await $.command.register({ name: 'flow-tree', description: 'Show the Session flow pane (same as /flow)' })
   await startChatTab($).catch(() => undefined)
   await startJobs($, options)
 }
 
-/** The commands and the Bash call the Jobs tab opens on (prompt.submit is wired in register.tsx). */
+/** The commands and the Bash call the pane opens on (prompt.submit is wired in register.tsx). */
 export const registerPane = (on: Parameters<Register>[0]) => {
   for (const command of ['flow', 'flow-tree']) {
     on('command.run', { command }, async ($, e) => {
       const arg = String(e.args ?? '').trim().toLowerCase()
-      const tab = arg === 'chat' || arg === 'this chat' ? 'chat' : arg === 'jobs' || arg === 'replay' || arg === 'settings' ? arg : undefined
+      const tab = ['task', 'chat', 'this chat'].includes(arg)
+        ? 'task'
+        : ['jobs', 'all', 'all jobs'].includes(arg)
+          ? 'jobs'
+          : arg === 'replay' || arg === 'settings'
+            ? arg
+            : undefined
       await openPane($, tab)
       return { text: 'Opened the Session flow pane.' }
     })
@@ -108,11 +117,14 @@ export const registerPane = (on: Parameters<Register>[0]) => {
     const width = Math.max(24, e.props.bodyColumns)
     const saved = await read($, tabAtom)
     const tabs = shownTabs()
-    const tab = tabs.includes(saved) ? saved : 'jobs'
+    const tab = tabs.includes(saved) ? saved : 'task'
     const bar = tabLayout(tabs, width)
     const body =
-      tab === 'chat'
-        ? await drawChat($, e as never, ui, width)
+      tab === 'task'
+        ? await drawJobs($, e as never, ui, width, {
+            todo: await todoDrawer($, ui, width - 2),
+            details: moduleOn('inventory') ? await drawDetails($, e as never, ui, width) : null,
+          })
         : tab === 'replay'
           ? await drawReplay($, e as never, ui, width)
           : tab === 'settings'

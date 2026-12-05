@@ -7,8 +7,8 @@ export { ACCENT, INFO, GOOD, BAD, ON_COLOR } from '../core/palette'
 
 /** The pane's tabs, in order. A tab with ready: false is a slot for a later subtask and is not drawn. */
 export const TABS = [
-  { id: 'jobs', label: 'Jobs', short: 'Jobs', ready: true },
-  { id: 'chat', label: 'This chat', short: 'Chat', ready: true },
+  { id: 'task', label: 'Task', short: 'Task', ready: true },
+  { id: 'jobs', label: 'All jobs', short: 'Jobs', ready: true },
   { id: 'replay', label: 'Replay', short: 'Replay', ready: true },
   { id: 'settings', label: 'Settings', short: 'Set', ready: true },
 ] as const

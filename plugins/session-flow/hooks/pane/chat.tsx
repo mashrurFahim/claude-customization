@@ -9,7 +9,10 @@ import { log } from '../core/log'
 import { ACCENT, BAD, GOOD, INFO, ON_COLOR, clip, plural, wrapLines } from './common'
 import { connectorName as nameOf, splitTool } from './connectors'
 
-// The pane's "This chat" tab: what this chat used and what runs for it, in folded sections.
+// The Task tab's parts that come from this chat (until 1.16.0 the "This chat" tab):
+// - todoDrawer: this chat's to-do list, drawn by jobs.tsx under this chat's row in the job, one
+//   fold (open by default), done steps struck through, the current one bold.
+// - drawDetails: what this chat used and what runs for it, in sections folded by default.
 // Ported and merged from two benAI mods, so neither needs to be installed:
 // - chat-inventory 0.5.0: To-do (the progress module's plan: the plan tool, TodoWrite,
 //   TaskCreate/TaskUpdate), Connectors (MCP servers and CLI tools in Bash, with call counts and
@@ -25,7 +28,9 @@ const MAX_CALLS = 60
 const FILE_WINDOW = 10
 const FILE_STEP = 5
 export const SECTIONS = ['todo', 'helpers', 'connectors', 'files', 'skills'] as const
-const NO_PLAN = 'No to-do list yet. Claude makes one for jobs with a few steps.'
+const NO_PLAN = 'No to-do list yet.'
+/** Sections folded until pressed (the to-do list is open until pressed). */
+const FOLDED_FIRST = ['helpers', 'connectors', 'files', 'skills']
 // The plugin's own tools are not connectors.
 const OWN_SERVERS = /^(session-flow|plugin_session-flow_.*)$/
 
@@ -35,7 +40,7 @@ const todoAtom = atom({ plugin: 'session-flow', key: 'todo' } as const, null as 
 const invAtom = atom({ plugin: 'session-flow', key: 'inv' } as const, EMPTY)
 const helpersAtom = atom({ plugin: 'session-flow', key: 'helpers' } as const, [] as HelperRow[])
 const costAtom = atom({ plugin: 'session-flow', key: 'cost' } as const, null as number | null)
-const foldedAtom = atom({ plugin: 'session-flow', key: 'folded' } as const, [] as string[])
+const foldedAtom = atom({ plugin: 'session-flow', key: 'folded' } as const, FOLDED_FIRST as string[])
 const fileTopAtom = atom({ plugin: 'session-flow', key: 'fileTop' } as const, 0)
 const openConnAtom = atom({ plugin: 'session-flow', key: 'openConn' } as const, '')
 
@@ -472,8 +477,65 @@ const duration = (ms: number) => {
   return t >= 3600 ? `${Math.floor(t / 3600)}h${pad(Math.floor((t % 3600) / 60))}` : `${Math.floor(t / 60)}:${pad(t % 60)}`
 }
 
-/** The This chat tab's body. */
-export async function drawChat($: EngineInterface, e: SlotEvent, ui: SlotUi, width: number) {
+/** This chat's to-do list, as rows for the Task tab: `guide` is the tree guide to its left
+ *  (so it sits under this chat's row). The header folds it; done steps are struck through. */
+export async function todoDrawer($: EngineInterface, ui: SlotUi, width: number) {
+  const { Box, Text, Button } = ui
+  const plan = await read($, todoAtom)
+  const open = !(await read($, foldedAtom)).includes('todo')
+  const steps = plan?.steps ?? []
+  const doneCount = steps.filter(st => st.status === 'completed').length
+  return (guide: string): unknown[] => {
+    const cols = Math.max(8, width - guide.length - 4)
+    const lead = (key: string, text: string) => <Box key={key} width={guide.length} flexShrink={0}><Text dimColor>{text}</Text></Box>
+    const head = (
+      <Box key="todo-h" flexDirection="row" width={width} height={1}>
+        {guide ? lead('g', guide) : null}
+        <Button key="sec-todo" plain onPress={() => undefined}>
+          <Text wrap="truncate-end">
+            <Text color={ACCENT}>{open ? '▾ ' : '▸ '}</Text>
+            <Text bold>To-do</Text>
+            {steps.length ? <Text dimColor>{`  ${doneCount} of ${steps.length}`}</Text> : null}
+          </Text>
+        </Button>
+      </Box>
+    )
+    if (!open) return [head]
+    if (!steps.length)
+      return [
+        head,
+        <Box key="todo-none" flexDirection="row" width={width}>
+          {guide ? lead('g', guide) : null}
+          <Text dimColor wrap="truncate-end">{`  ${NO_PLAN}`}</Text>
+        </Box>,
+      ]
+    return [
+      head,
+      ...steps.map((st, i) => {
+        const done = st.status === 'completed'
+        const cur = st.status === 'in_progress'
+        return (
+          <Box key={`todo:${i}`} flexDirection="row" width={width} flexShrink={0}>
+            {guide ? lead('g', guide) : null}
+            <Box width={4} flexShrink={0}>
+              {done ? <Text color={GOOD}>{'  ✓'}</Text> : cur ? <Text color={ACCENT}>{'  ●'}</Text> : <Text dimColor>{'  ○'}</Text>}
+            </Box>
+            <Box flexDirection="column" width={cols} flexShrink={0}>
+              {wrapLines(st.text, cols).map((line, j) => (
+                <Text key={`l${j}`} wrap="truncate-end" dimColor={done} strikethrough={done} bold={cur} color={cur ? ACCENT : undefined}>
+                  {line}
+                </Text>
+              ))}
+            </Box>
+          </Box>
+        )
+      }),
+    ]
+  }
+}
+
+/** The chat details under the task: helpers, connectors, files, skills, cost (each folds). */
+export async function drawDetails($: EngineInterface, e: SlotEvent, ui: SlotUi, width: number) {
   const { Box, Text, Button } = ui
   const inner = width - 4
   const list = await read($, invAtom)
@@ -481,8 +543,8 @@ export async function drawChat($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
   const open = await read($, openConnAtom)
   const helpers = await read($, helpersAtom)
   const cost = await read($, costAtom)
-  const plan = await read($, todoAtom)
-  const now = await $.clock.now()
+  // The clock only when a helper runs (its live duration).
+  const now = helpers.some(hp => hp.phase === 'working') ? await $.clock.now() : 0
 
   const row = (key: string, left: unknown, right: unknown) => (
     <Box key={key} flexDirection="row" justifyContent="space-between" width={inner} height={1} gap={1}>
@@ -513,34 +575,6 @@ export async function drawChat($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
     const more = rows.length - shown.length
     return [...shown.map(draw), more > 0 ? <Text key="more" dimColor>{`+${more} more`}</Text> : null] as never
   }
-
-  // To-do: the progress module's plan, one row per step.
-  const textCols = inner - 2
-  const steps = plan?.steps ?? []
-  const doneCount = steps.filter(st => st.status === 'completed').length
-  const todoBody = steps.length
-    ? [
-        ...(plan?.title ? [<Text key="pt" dimColor wrap="truncate-end">{plan.title}</Text>] : []),
-        ...steps.map((st, i) => {
-          const done = st.status === 'completed'
-          const cur = st.status === 'in_progress'
-          return (
-            <Box key={`todo:${i}`} flexDirection="row" width={inner} flexShrink={0}>
-              <Box width={2} flexShrink={0}>
-                {done ? <Text color={GOOD}>✓</Text> : cur ? <Text color={ACCENT}>●</Text> : <Text dimColor>○</Text>}
-              </Box>
-              <Box flexDirection="column" width={textCols} flexShrink={0}>
-                {wrapLines(st.text, textCols).map((line, j) => (
-                  <Text key={`l${j}`} wrap="truncate-end" dimColor={done} strikethrough={done} bold={cur}>
-                    {line}
-                  </Text>
-                ))}
-              </Box>
-            </Box>
-          )
-        }),
-      ]
-    : wrapLines(NO_PLAN, inner).map((line, j) => <Text key={`np${j}`} dimColor wrap="truncate-end">{line}</Text>)
 
   // Helpers: one line each, newest first.
   const helperRows = [...helpers].reverse()
@@ -669,8 +703,8 @@ export async function drawChat($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
     .join(' · ')
   return (
     <Box flexDirection="column" width={width}>
+      <Text key="dh" dimColor wrap="truncate-end">{`Chat details ${'─'.repeat(Math.max(2, width - 14))}`}</Text>
       {head ? <Text key="cost" dimColor wrap="truncate-end">{head}</Text> : null}
-      {section('todo', 'To-do', steps.length ? `${doneCount} of ${steps.length}` : '', todoBody)}
       {section('helpers', 'Helpers', helpers.length ? `${working} working · ${helpers.length}` : '', helperBody)}
       {section('connectors', 'Connectors', String(conns.length), connectorBody)}
       {section('files', 'Context files', String(files.length), fileBody)}

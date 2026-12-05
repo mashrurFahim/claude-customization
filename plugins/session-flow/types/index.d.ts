@@ -69,7 +69,7 @@ export type FlowProject = { name: string; path: string; jobs: FlowNode[] }
 export type FlowTree = { generatedAt: string; projects: FlowProject[] }
 
 
-/** One connector call in the pane's This chat tab. */
+/** One connector call in the Task tab's chat details. */
 export type CallRow = { tool: string; summary: string; cli: boolean; at: number }
 /** One connector (an MCP server or a CLI in Bash): its calls, newest last; seq orders the rows. */
 export type ConnectorRow = { key: string; name: string; count: number; seq: number; cli: boolean; mcp: boolean; calls: CallRow[] }
@@ -123,12 +123,12 @@ declare module 'claude-code' {
       tab: string
       /** Hide was pressed: no auto-open in this chat until /flow. */
       paneHidden: boolean
-      /** This chat tab: connectors, context files, skills. */
+      /** Task tab chat details: connectors, context files, skills. */
       inv: ChatInventory
       helpers: HelperRow[]
       /** /cost dollars of this chat; null where the host keeps no cost ledger. */
       cost: number | null
-      /** Folded section ids of the This chat tab. */
+      /** Folded section ids of the Task tab (chat details start folded; 'todo' when the to-do list is folded). */
       folded: string[]
       /** The first context file row shown (10-row window). */
       fileTop: number

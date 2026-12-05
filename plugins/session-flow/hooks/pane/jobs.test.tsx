@@ -64,16 +64,20 @@ const ran = (exitCode: number, stdout = '') => ({
 
 // mine: false while this chat owns no note yet (the tree then shows another chat's id).
 // placed: what ui.open answers (false: it waits undrawn, as on a narrow terminal).
-type Answers = { goto?: [number, string]; start?: [number, string]; firstDone?: boolean; mine?: () => boolean; placed?: boolean }
+// me: this chat's id (default SID, the job's mother chat; OTHER is subtask 1's chat).
+type Answers = { goto?: [number, string]; start?: [number, string]; firstDone?: boolean; mine?: () => boolean; placed?: boolean; me?: string }
 
 function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) {
   const hidden = new Set<string>()
-  on('session.id', () => ({ value: SID }))
+  on('session.id', () => ({ value: a.me ?? SID }))
   on('session.cwd', () => ({ value: '/home/u/proj' }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
   on('fs.exists', () => ({ value: false }))
+  on('fs.read', () => ({ value: '' }))
+  on('fs.write', () => ({ value: undefined }))
   on('process.hookEnv', () => ({ value: {} }))
   on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 1_000_000 }))
   on('ui.toast', (_, e) => {
     runs.push(['TOAST', String(e.text ?? e)])
     return { value: undefined }
@@ -113,6 +117,13 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
 
 const texts = async (ui: { findAll: (q: { type: 'Text' }) => Promise<readonly { text: string }[]> }) =>
   (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
+
+/** Switch the pane to the All jobs tab (the Task tab is the default). */
+async function allJobs($: Parameters<TestBody>[0]) {
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'tab-jobs' })
+  await ui.unmount()
+}
 
 test('the pane draws the job tree on every surface', async ($, on) => {
   const runs: string[][] = []
@@ -222,6 +233,7 @@ test('a feature gets a coded, dated section with its mother session; rows show p
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await allJobs($)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const all = await texts(ui)
   expect(all).toContain('[A1] The job · 2026-12-01')
@@ -240,6 +252,7 @@ test('Remove section hides it from the pane only; it can be shown again', async 
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await allJobs($)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: `tr:§${ROOT}` })
   await ui.unmount()
@@ -280,6 +293,7 @@ test('a standalone fix can be removed from the pane from its own row', async ($,
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await allJobs($)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: `tr:${SOLO}|@` })
   await ui.unmount()
@@ -388,6 +402,7 @@ test('a finished note shows no model picker', async ($, on) => {
   const runs: string[][] = []
   engine(on, runs)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await allJobs($)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: `tr:${SOLO}|@` })
   await ui.unmount()
@@ -395,4 +410,69 @@ test('a finished note shows no model picker', async ($, on) => {
   expect(await box.find({ key: 'tree-model-opus' })).toBeFalsy()
   expect(await texts(box)).not.toContain('Model:')
   await box.unmount()
+})
+
+test('the Task tab shows only the job of this chat: its name, status and subtasks, no other job', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs)
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ key: 'tab-task' })).toBeDefined()
+  expect(await ui.find({ key: 'tab-jobs' })).toBeDefined()
+  expect(await ui.find({ key: 'tab-chat' })).toBeUndefined()
+  const all = await texts(ui)
+  expect(all).toContain('The job')
+  expect(all).toContain('Waiting on 2')
+  expect(all).toContain('feat[A1] · started 2026-12-01')
+  expect(all).toContain('feat[A1|1]: Build it')
+  expect(all).toContain('docs[A1|2]: Write docs')
+  expect(all).not.toContain('Login timeout')
+  // This chat is the job's mother chat: its to-do list sits right under the job.
+  expect(all).toContain('To-do')
+  expect(all.indexOf('To-do')).toBeLessThan(all.indexOf('Build it'))
+  await ui.unmount()
+  // All jobs still lists every job.
+  await allJobs($)
+  const every = await texts(await $.ui.mount({ ...PANE, surface: 'terminal' }))
+  expect(every).toContain('fix[A2]: Login timeout')
+})
+
+test('a subtask chat shows the job it is under, with its to-do list under its own row', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, { me: OTHER })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const call = $.tool.call as unknown as (i: Record<string, unknown>) => Promise<unknown>
+  await call({ tool: 'TodoWrite', tool_use_id: 't1', todos: [
+    { content: 'Read the code', status: 'completed', activeForm: 'r' },
+    { content: 'Change the pane', status: 'in_progress', activeForm: 'c' },
+    { content: 'Run the tests', status: 'pending', activeForm: 't' },
+  ] })
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  let all = await texts(ui)
+  expect(all).toContain('The job')
+  expect(all).toContain('◂ you')
+  expect(all).toContain('1 of 3')
+  expect(all.indexOf('Build it')).toBeLessThan(all.indexOf('Read the code'))
+  expect(all.indexOf('Run the tests')).toBeLessThan(all.indexOf('Write docs'))
+  expect(all).not.toContain('Login timeout')
+  const done = (await ui.findAll({ type: 'Text' })).find(t => t.text === 'Read the code') as { props?: Record<string, unknown> } | undefined
+  expect(done?.props?.strikethrough).toBe(true)
+  // The to-do header folds it.
+  await ui.press({ key: 'sec-todo' })
+  await ui.unmount()
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  all = await texts(ui)
+  expect(all).toContain('To-do')
+  expect(all).not.toContain('Change the pane')
+  await ui.unmount()
+})
+
+test('a chat outside any job says so and still shows its to-do list', async ($, on) => {
+  const runs: string[][] = []
+  engine(on, runs, { me: 'cccccccc-0000-0000-0000-000000000000' })
+  await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  const all = await texts(await $.ui.mount({ ...PANE, surface: 'terminal' }))
+  expect(all).toContain('not part of a session-flow job')
+  expect(all).toContain('To-do')
+  expect(all).not.toContain('The job')
 })

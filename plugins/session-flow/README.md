@@ -28,7 +28,7 @@ Answer the install questions (all have defaults; see [Settings](#settings)), the
 - the **session-flow skill** and its script, `flow.py`;
 - the **Stop hook** that hands a long chat off to a fresh one, and the **title hooks** that name each chat `feat[A1]: <name>` (type and task code);
 - the **band** above the prompt, with a button for any step the plugin can't do by itself;
-- the **Session flow pane** (`/flow`), with four tabs: **Jobs** (every job of the project), **This chat** (to-do, subagents, connectors, files, skills, cost), **Replay** (the last turn's file edits, one diff at a time) and **Settings** (module switches, token limit, router, opener). In a narrow pane the tabs read Jobs, Chat, Replay, Set.
+- the **Session flow pane** (`/flow`), with four tabs: **Task** (only the job this chat belongs to: its name, status, subtasks, and this chat's to-do list under this chat's row; below, folded chat details: subagents, connectors, files, skills, cost), **All jobs** (every job of the project), **Replay** (the last turn's file edits, one diff at a time) and **Settings** (module switches, token limit, router, opener). In a narrow pane the tabs read Task, Jobs, Replay, Set.
 
 It needs Claude Code 2.1.287 or later and `python3` 3.8+, and nothing else: no other plugin, no build step, no network calls. Installing it brings only its own folder. If you used the benAI mods (helper-desk, chat-inventory, handoff, cache-clock, brain-dump, reflect, replay-theater, mods), uninstall them: session-flow covers them, and with both you get two bars and two panes (`flow doctor` lists the commands).
 
@@ -86,7 +86,7 @@ Install only one of the two. If both are installed, `flow doctor` warns that the
 4. When a chat is done, it tells you so. In the terminal, type `/exit` to close it when you like; the chat is kept, and `claude --resume` finds it later.
 5. Read the root note: its Result sums up the whole job.
 
-Each subtask shows its model before it runs, for example `Suggested: Sonnet 5.5 · low (docs, M)`. To change it, say "run the docs step on Haiku", press **Opus · Sonnet · Haiku · Effort** on the band or in the pane's Jobs tab, or run `flow.py model <note> opus high`. In the terminal the chat starts with `claude --model … --effort …`; in the desktop app the band tells you which model to pick in the new chat's model menu.
+Each subtask shows its model before it runs, for example `Suggested: Sonnet 5.5 · low (docs, M)`. To change it, say "run the docs step on Haiku", press **Opus · Sonnet · Haiku · Effort** on the band or in the pane's Task or All jobs tab, or run `flow.py model <note> opus high`. In the terminal the chat starts with `claude --model … --effort …`; in the desktop app the band tells you which model to pick in the new chat's model menu.
 
 Other things to say: "split this up", "add a fix for …" or "improve …" (becomes a subtask of the exact chat that needs it), "we're done" or "wrap up" (finish). Or type `/session-flow`.
 
@@ -140,9 +140,20 @@ Without the plugin (skill by hand), do the printed step yourself.
 
 ## The Session flow pane
 
-`/flow` (or `/flow-tree`) opens the pane; `/flow chat`, `/flow jobs`, `/flow replay` or `/flow settings` opens it on that tab. **Hide** (top right) closes it and keeps it from opening by itself in this chat until you type `/flow`. The tab you were on and the folded sections are kept per chat.
+`/flow` (or `/flow-tree`) opens the pane; `/flow task`, `/flow jobs`, `/flow replay` or `/flow settings` opens it on that tab (`/flow chat` still works and opens Task). **Hide** (top right) closes it and keeps it from opening by itself in this chat until you type `/flow`. The tab you were on and the folded sections are kept per chat.
 
-### Jobs tab
+### Task tab
+
+Opens first. Only the job this chat belongs to; a subtask chat shows the job it is under. Other jobs are in the All jobs tab.
+
+- The job's name, with its status on the right (running, waiting on N, finished …), its chat name and start date, and its progress bar.
+- **To-do**: this chat's to-do list (the `plan` tool, `TodoWrite` or `TaskCreate`/`TaskUpdate`), right under this chat's row: under the job for the job's own chat, under its subtask row for a subtask chat. Done steps are struck through with ✓, the current step is bold with ●. Press **To-do** to fold it.
+- **Subtasks**: the job's subtasks, nested, this chat marked `◂ you`. Rows act as in All jobs (press one for Go to chat, Start chat, Open note, Model).
+- **Chat details**, folded until you press a section: what this chat used (see below).
+
+A chat that is not part of a job says so and still shows its to-do list.
+
+### All jobs tab
 
 Every job of the project this chat is in: subtasks nested, each with a status (running, waiting, token limit, finished, deleted, pending), handoffs, and a progress bar. Press a row for:
 
@@ -153,14 +164,13 @@ Every job of the project this chat is in: subtasks nested, each with a status (r
 
 Each feature has its own section, named `[A1] <feature> · YYYY-MM-DD` (its task code and the day it started), with its mother session (`feat[A1]: <feature>`) and its subtasks, fixes and improvements nested below (`feat[A1|1]: …`, `fix[A1|1|1]: …`). A job of another type (a standalone fix, improvement, docs …) is listed under the project with no section. Every row shows its chat name: prefix and task code. Finished sections stay. Press a section's header for **Remove section** (on a standalone fix or improvement: **Remove from pane**): it only hides it from the pane, and its notes and chats are kept. The **N removed from the pane** row lists them again, each with **Show section again**. (`flow hide <job note>` / `flow unhide <job note>` do the same from a terminal; the list is `.session-flow-note/.hidden`.)
 
-The **Job tree pane** setting: `auto` opens it by itself in every chat session-flow starts or claims (a new job's root, each subtask, fix or improvement, a relay successor, a woken parent), right when the chat starts: on the session-flow first message, or right after `flow new` / `flow claim`. In a terminal narrower than 144 columns a pane that opens on its own waits; a toast then says to type `/flow`. `manual` opens it only with `/flow`, `off` never (the This chat tab still opens with `/flow chat`).
+The **Job tree pane** setting: `auto` opens it by itself in every chat session-flow starts or claims (a new job's root, each subtask, fix or improvement, a relay successor, a woken parent), right when the chat starts: on the session-flow first message, or right after `flow new` / `flow claim`. In a terminal narrower than 144 columns a pane that opens on its own waits; a toast then says to type `/flow`. `manual` opens it only with `/flow`, `off` never (`/flow` then shows the Task tab with only the to-do list and chat details).
 
-### This chat tab
+### Chat details (in the Task tab)
 
-What this chat used and what runs for it, each in a section you can fold (press its header):
+What this chat used and what runs for it, each in a section folded until you press its header:
 
 - **Header**: the chat's cost in dollars, as `/cost` counts it, and the tokens its subagents used.
-- **To-do**: the plan from the `plan` tool, `TodoWrite` or `TaskCreate`/`TaskUpdate` (the same list the progress bar draws, kept after the bar goes).
 - **Helpers**: one line per subagent: ● while it works with its current step (`Reading pane.tsx`), ✓ or ✗ when done; its model, effort, tokens and time.
 - **Connectors**: each MCP server and CLI tool in Bash (`gh`, `vercel`, `gws`, `firecrawl` …) with a letter badge and its call count. Press a name for its calls, newest first.
 - **Context files**: CLAUDE.md and memory files loaded at start (marked `auto`) and files read, in a 10-row window with **Up** and **Down**.
@@ -203,13 +213,13 @@ Turn it on with `/reflect on` (or `flow.py config modules.reflect true`). When a
 
 Everything above the prompt is one band: the flow step (next session, wake, sidebar step, model pick) first, the progress bar under it, then the context meter, then offers (Reflect, Shape, Replay). Switch a module off in the pane's Settings tab, or in `config.json`: `flow.py config modules.progress false` (default `true`).
 
-Layout: `hooks/register.tsx` wires; `hooks/core/` (platform, config, state, log) holds the cross-OS helpers; `hooks/band/` draws the one band; `hooks/modules/` has one file per module (`flow.tsx`, `progress.tsx`, `meter.tsx`, `shape.tsx`, `replay.tsx`, `reflect.tsx`), each with its own `*.test.tsx`; `hooks/pane/` draws the pane's tabs (`jobs.tsx`, `chat.tsx`, `settings.tsx`; Replay's is in its module). All colours come from one palette, `hooks/core/palette.ts` (accent for the plugin's own marks, blue for links and a cold cache, green for done and added lines, red for failures and removed lines). `claude plugin test plugins/session-flow` runs them (78 checks).
+Layout: `hooks/register.tsx` wires; `hooks/core/` (platform, config, state, log) holds the cross-OS helpers; `hooks/band/` draws the one band; `hooks/modules/` has one file per module (`flow.tsx`, `progress.tsx`, `meter.tsx`, `shape.tsx`, `replay.tsx`, `reflect.tsx`), each with its own `*.test.tsx`; `hooks/pane/` draws the pane's tabs (`jobs.tsx`, `chat.tsx`, `settings.tsx`; Replay's is in its module). All colours come from one palette, `hooks/core/palette.ts` (accent for the plugin's own marks, blue for links and a cold cache, green for done and added lines, red for failures and removed lines). `claude plugin test plugins/session-flow` runs them (81 checks).
 
 ### Settings tab
 
-One **On**/**Off** per module of this plugin: Flow steps, Progress bar, Context meter, Shape offer, Reflect, Replay and This chat (`modules.<name>`). Under them: **Token limit** with ◀ ▶ (100K, 150K, 200K, 250K, 300K, 400K, 500K, 750K, 1000K), **Model router** On/Off, and **Opener** with **Next** (auto → iterm → terminal → tmux → print). Each press runs `flow.py config` and the change shows at once; other open chats pick it up after their next turn. A line under the rows says what was saved, or why it could not be. A folder limit (`folder_limits`) or `FLOW_TOKENS` still wins over the token limit. Other plugins are turned on and off with Claude Code's `/plugin`, not here. It replaces the benAI `mods` switchboard (no `switches.json`).
+One **On**/**Off** per module of this plugin: Flow steps, Progress bar, Context meter, Shape offer, Reflect, Replay and Chat details (`modules.<name>`). Under them: **Token limit** with ◀ ▶ (100K, 150K, 200K, 250K, 300K, 400K, 500K, 750K, 1000K), **Model router** On/Off, and **Opener** with **Next** (auto → iterm → terminal → tmux → print). Each press runs `flow.py config` and the change shows at once; other open chats pick it up after their next turn. A line under the rows says what was saved, or why it could not be. A folder limit (`folder_limits`) or `FLOW_TOKENS` still wins over the token limit. Other plugins are turned on and off with Claude Code's `/plugin`, not here. It replaces the benAI `mods` switchboard (no `switches.json`).
 
-Switching off This chat hides its tab and stops counting; switching off Replay hides its tab and offer; switching off Flow steps keeps the band's start, wake and model-pick steps out of the band (flow.py still prints each MANUAL STEP in the chat).
+Switching off Chat details hides them in the Task tab and stops counting (the task and to-do list stay); switching off Replay hides its tab and offer; switching off Flow steps keeps the band's start, wake and model-pick steps out of the band (flow.py still prints each MANUAL STEP in the chat).
 
 ## Settings
 
@@ -246,7 +256,7 @@ All settings live in one file: `~/.claude/session-flow/config.json` (or `$CLAUDE
 | `trash_days` | `7` | days a chat stays in the trash |
 | `roots` | `[]` | note folders `flow tree --json` shows by default (globs allowed) |
 | `project_folders` | `[]` | parent folders whose subfolders are each a project (for the job tree pane) |
-| `modules` | `{"flow": true, "progress": true, "meter": true, "shape": false, "inventory": true, "replay": true, "reflect": false}` | modules on or off, e.g. `{"progress": false}` hides the progress bar, `{"meter": false}` the context meter, `{"shape": true}` turns on the Shape offer, `{"replay": false}` turns off Replay, `{"reflect": true}` turns on the save-a-rule offer, `{"inventory": false}` hides the This chat tab, `{"flow": false}` keeps flow steps out of the band (flow.py still prints them in the chat). The pane's Settings tab switches them too |
+| `modules` | `{"flow": true, "progress": true, "meter": true, "shape": false, "inventory": true, "replay": true, "reflect": false}` | modules on or off, e.g. `{"progress": false}` hides the progress bar, `{"meter": false}` the context meter, `{"shape": true}` turns on the Shape offer, `{"replay": false}` turns off Replay, `{"reflect": true}` turns on the save-a-rule offer, `{"inventory": false}` hides the chat details in the Task tab, `{"flow": false}` keeps flow steps out of the band (flow.py still prints them in the chat). The pane's Settings tab switches them too |
 | `reflect` | `{"folder": ""}` | where Reflect's Save to folder writes rule notes; empty: it asks once and stores the answer here |
 
 Example (`config.json`):

@@ -119,13 +119,13 @@ test('the Settings tab lists every own module with its default, and a switch hid
   let ui = await $.ui.mount(PANE())
   expect(await ui.find({ key: 'tab-settings' })).toBeDefined()
   const all = await texts(ui)
-  for (const t of ['Flow steps', 'Progress bar', 'Context meter', 'Shape offer', 'Reflect', 'Replay', 'This chat', 'Token limit: 150K', 'Model router', 'Opener: auto'])
+  for (const t of ['Flow steps', 'Progress bar', 'Context meter', 'Shape offer', 'Reflect', 'Replay', 'Chat details', 'Token limit: 150K', 'Model router', 'Opener: auto'])
     expect(all).toContain(t)
   // Defaults: shape and reflect off, the rest on (7 modules + router).
   expect((await ui.findAll({ type: 'Text' })).filter(t => t.text === 'On').length).toBe(6)
   expect((await ui.findAll({ type: 'Text' })).filter(t => t.text === 'Off').length).toBe(2)
   expect(await ui.find({ key: 'tab-replay' })).toBeDefined()
-  expect(await ui.find({ key: 'tab-chat' })).toBeDefined()
+  expect(await ui.find({ key: 'tab-task' })).toBeDefined()
   await ui.unmount()
 
   let r = await press($, 'set:mod:replay')
@@ -136,8 +136,9 @@ test('the Settings tab lists every own module with its default, and a switch hid
   await r.ui.unmount()
 
   r = await press($, 'set:mod:inventory')
-  expect(r.all).toContain('This chat is off.')
-  expect(await r.ui.find({ key: 'tab-chat' })).toBeUndefined()
+  expect(r.all).toContain('Chat details is off.')
+  // The Task tab stays (its task and to-do list); only the chat details go.
+  expect(await r.ui.find({ key: 'tab-task' })).toBeDefined()
   expect(await r.ui.find({ key: 'tab-settings' })).toBeDefined()
   await r.ui.unmount()
 
@@ -146,10 +147,12 @@ test('the Settings tab lists every own module with its default, and a switch hid
   expect(r.all).toContain('Shape offer is on.')
   await r.ui.unmount()
 
-  // /flow chat with This chat off stays on the tab that is shown.
+  // /flow chat (the old tab's name) goes to the Task tab, with no chat details while they are off.
   await $.command.run({ command: 'flow', args: 'chat' } as never)
   ui = await $.ui.mount(PANE())
-  expect(await texts(ui)).toContain('Token limit')
+  const task = await texts(ui)
+  expect(task).toContain('To-do')
+  expect(task).not.toContain('Chat details')
   await ui.unmount()
 })
 
@@ -200,7 +203,7 @@ test('every ported view runs with no benAI mod: no benAI file is read or run', a
   await call({ tool: 'Edit', tool_use_id: 'e1', file_path: '/home/u/proj/a.ts', old_string: 'a', new_string: 'b' })
   await call({ tool: 'mcp__notion__notion-search', tool_use_id: 'n1', query: 'x' })
   await ($.turn.complete as unknown as (i: unknown) => Promise<unknown>)({ reason: 'answer', answer: '', durationMs: 1, isAborted: false, turnId: 't1' })
-  for (const tab of ['jobs', 'chat', 'replay', 'settings']) {
+  for (const tab of ['task', 'jobs', 'replay', 'settings']) {
     await $.command.run({ command: 'flow', args: tab } as never)
     const ui = await $.ui.mount(PANE())
     expect((await texts(ui)).length).toBeGreaterThan(0)

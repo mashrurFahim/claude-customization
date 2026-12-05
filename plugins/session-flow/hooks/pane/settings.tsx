@@ -23,7 +23,7 @@ export const MODULES: readonly ModuleRow[] = [
   { name: 'shape', title: 'Shape offer', what: 'Offers to shape a long prompt (Haiku, only on press)' },
   { name: 'reflect', title: 'Reflect', what: 'Offers to save a correction as a rule (Haiku)' },
   { name: 'replay', title: 'Replay', what: "The last turn's edits: band offer and pane tab" },
-  { name: 'inventory', title: 'This chat', what: 'Pane tab: to-do, helpers, connectors, files, skills, cost' },
+  { name: 'inventory', title: 'Chat details', what: 'Task tab: helpers, connectors, files, skills, cost' },
 ]
 
 /** The token limit's steps, in thousands. A value between steps moves to the nearest one. */

@@ -2,6 +2,11 @@
 
 Details, decisions and measurements for each version: [docs/all-in-one-design.md](docs/all-in-one-design.md).
 
+## 1.16.0 (2026-12-05)
+- Pane: a new **Task** tab, shown first, with only the job this chat belongs to (a subtask chat shows the job it is under): the job's name and status, its subtasks, and this chat's to-do list right under this chat's row, foldable, done steps struck through and the current one bold.
+- The **This chat** tab is gone: its to-do list moved into Task, and its other sections (helpers, connectors, files, skills, cost) sit below the job as **Chat details**, folded until pressed. `/flow chat` opens Task.
+- The old Jobs tab is now **All jobs** (`/flow jobs`), unchanged. The `modules.inventory` switch is labelled Chat details.
+
 ## 1.15.0 (2026-12-04)
 - Model router judges size by the work, not the Task's length: a long Task is a well specified one. `Design: <path>` and "the design doc" no longer make a step a design job; 4+ numbered parts or hard-work words make it L.
 - A specified building Task of size M (files named, "done when") is suggested Sonnet · medium.

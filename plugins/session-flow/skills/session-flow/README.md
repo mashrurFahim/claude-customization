@@ -44,7 +44,7 @@ flowchart TD
 - **Retiring:** a finished chat asks you to type `/exit`; its history then moves to the trash (`~/.claude/session-flow/trash/<date>/`), emptied after 7 days. Move a `.jsonl` back to `~/.claude/projects/<folder>/` to restore it.
 - **Desktop app:** opening, waking and deleting chats can't be scripted there, so `flow.py` saves a manual step. The plugin's band turns it into a button (**Start next session** opens a new chat with its first message filled in).
 - **Model router:** every note gets a suggested model and effort from its type and size (`suggested:` header); `flow.py model <note> <model> [effort]`, or the band and pane buttons, pick another. New chats start with `--model`/`--effort` from the pick, else the suggestion. It never picks by itself.
-- **Session flow pane:** `/flow` (alias `/flow-tree`) with tabs Jobs (every job of the project with its subtasks and status, **Go to chat**, **Start chat**, **Open note**), This chat, Replay and Settings (on/off per module, token limit, router, opener).
+- **Session flow pane:** `/flow` (alias `/flow-tree`) with tabs Task (only this chat's job: status, subtasks, and this chat's to-do list under its row; chat details folded below), All jobs (every job of the project with its subtasks and status, **Go to chat**, **Start chat**, **Open note**), Replay and Settings (on/off per module, token limit, router, opener).
 - **Desktop-only folders** (optional, off by default; config key `separation`): listed folders never get terminal tabs, only manual steps.
 
 ## Use it when you say

@@ -53,7 +53,7 @@ export const register: Register = (on, options) => {
 
   // One unfiltered tool.call (Bash has its own, in the pane): Replay records an edit before it
   // runs (a Write's old text is read first); the plan and to-do tools feed the bar; then the
-  // pane's This chat tab counts the call (connectors, files, skills, helper steps).
+  // pane's Task tab (chat details) counts the call (connectors, files, skills, helper steps).
   on('tool.call', async ($, e, next) => {
     await toolReplay($, e)
     const r = await toolProgress($, e, next)
@@ -61,7 +61,7 @@ export const register: Register = (on, options) => {
     return r as never
   })
 
-  // Helpers in the This chat tab: a spawn adds a row, each model request moves it on.
+  // Helpers in the Task tab's chat details: a spawn adds a row, each model request moves it on.
   on('agent.spawn', async ($, e, next) => {
     const r = await next(e)
     await chatSpawn($, e, r).catch(err => log($, `this chat spawn: ${String(err)}`))
@@ -112,7 +112,7 @@ export const register: Register = (on, options) => {
     return { element: e.element }
   })
 
-  // One prompt.submit: the Jobs tab opens on a flow message; Reflect (off by default) puts the
+  // One prompt.submit: the pane (Task tab) opens on a flow message; Reflect (off by default) puts the
   // person's own prompt through a word filter, and a correction gets one Haiku draft in the
   // background, offered in the band once the turn is done.
   on('prompt.submit', async ($, e, next) => {

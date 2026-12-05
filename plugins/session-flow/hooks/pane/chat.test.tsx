@@ -1,8 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-// The pane's "This chat" tab: To-do, Helpers, Connectors, Context files, Skills and /cost,
-// fed by the plugin's own hooks only. chat-inventory and helper-desk are not installed here.
+// The Task tab's chat parts (until 1.16.0 the "This chat" tab): the to-do list, and the chat
+// details (Helpers, Connectors, Context files, Skills and /cost), fed by the plugin's own hooks only. chat-inventory and helper-desk are not installed here.
 
 const SID = '11111111-2222-3333-4444-555555555555'
 
@@ -78,24 +78,31 @@ const call = ($: { tool: { call: unknown } }) => $.tool.call as unknown as (i: R
 const texts = async (ui: { findAll: (q: { type: 'Text' }) => Promise<readonly { text: string }[]> }) =>
   (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' | ')
 
+/** The Task tab, with every chat details section unfolded (they start folded). */
 async function startOnChatTab($: Parameters<TestBody>[0]) {
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'flow', args: 'chat' } as never)
+  const ui = await $.ui.mount(PANE())
+  for (const key of ['sec-helpers', 'sec-connectors', 'sec-files', 'sec-skills']) await ui.press({ key })
+  await ui.unmount()
 }
 
-test('the tab bar shows Jobs, This chat, Replay and Settings', async ($, on) => {
+test('the tab bar shows Task, All jobs, Replay and Settings; Task holds the chat details, folded', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/home/u/proj', surface: 'terminal', isInteractive: true })
+  await call($)({ tool: 'Read', tool_use_id: 'r1', file_path: '/home/u/proj/a.ts' })
   const ui = await $.ui.mount(PANE())
+  expect(await ui.find({ key: 'tab-task' })).toBeDefined()
   expect(await ui.find({ key: 'tab-jobs' })).toBeDefined()
-  expect(await ui.find({ key: 'tab-chat' })).toBeDefined()
+  expect(await ui.find({ key: 'tab-chat' })).toBeUndefined()
   expect(await ui.find({ key: 'tab-replay' })).toBeDefined()
   expect(await ui.find({ key: 'tab-settings' })).toBeDefined()
-  await ui.press({ key: 'tab-chat' })
+  const all = await texts(ui)
+  expect(all).toContain('To-do')
+  expect(all).toContain('Chat details')
+  expect(all).toContain('Connectors')
+  expect(all).not.toContain('a.ts')
   await ui.unmount()
-  const again = await $.ui.mount(PANE())
-  expect(await texts(again)).toContain('Connectors')
-  await again.unmount()
 })
 
 test('a narrow pane keeps the tab bar on one line: short labels, 1 apart', async ($, on) => {
@@ -105,12 +112,12 @@ test('a narrow pane keeps the tab bar on one line: short labels, 1 apart', async
   narrow.props = { ...narrow.props, bodyColumns: 32 }
   const ui = await $.ui.mount(narrow as never)
   const bar = await texts(ui)
-  expect(bar).toContain('Chat')
-  expect(bar).not.toContain('This chat')
+  expect(bar).toContain('Jobs')
+  expect(bar).not.toContain('All jobs')
   expect(bar).toContain('Set')
   await ui.unmount()
   const wide = await $.ui.mount(PANE())
-  expect(await texts(wide)).toContain('This chat')
+  expect(await texts(wide)).toContain('All jobs')
   await wide.unmount()
 })
 

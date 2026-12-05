@@ -8,8 +8,11 @@ import type { FlowCtx } from '../core/platform'
 import { PICK_MODELS, modelLabel, nextEffort, pickText } from '../core/state'
 import { ACCENT, BAD, GOOD, INFO, PANE, TITLE, arr, clip, num, obj, plural, str, wrapLines } from './common'
 
-// The pane's Jobs tab (until 1.10.0 the whole job tree pane): every session-flow job of the
-// project this chat is in, its subtasks nested, each with a verdict. flow.py works everything out (`flow.py tree --json --cwd
+// The pane's Task and All jobs tabs (until 1.10.0 the whole job tree pane). All jobs: every
+// session-flow job of the project this chat is in, its subtasks nested, each with a verdict.
+// Task (drawJobs with `task`): only the job this chat belongs to (for a subtask chat, the job it
+// is under): the job's name and status, its subtasks, and this chat's to-do list under this
+// chat's row; then the chat details. Rows act the same in both tabs. flow.py works everything out (`flow.py tree --json --cwd
 // <chat folder>`); the pane only draws it and acts on the selected row:
 // - Go to chat: in a terminal `flow.py goto` brings the chat's tab to the front or resumes
 //   it in a new tab; in the desktop app `flow.py goto --desktop` finds the app's own id for
@@ -39,7 +42,7 @@ import { ACCENT, BAD, GOOD, INFO, PANE, TITLE, arr, clip, num, obj, plural, str,
 // - a new job's root (or a chat that claims a note later): right after a Bash call that runs
 //   `flow.py new` or `flow.py claim`, the tree is read again and the pane opens.
 // - session start: one read, for a chat that already owns a live note (a resumed one).
-// The 5 s timer only refreshes a pane that is shown on the Jobs tab; it is not what opens it. If an open
+// The 5 s timer only refreshes a pane that is shown on the Task or All jobs tab; it is not what opens it. If an open
 // waits undrawn (a narrow terminal), one toast says how to show it. Once per chat: a pane the
 // person closes stays closed.
 
@@ -47,7 +50,7 @@ const EVERY_MS = 5000
 const NO_JOBS = 'No session-flow jobs in this project yet.'
 
 // Shared with pane.tsx (same keys): the tab shown, and Hide.
-const tabAtom = atom({ plugin: 'session-flow', key: 'tab' } as const, 'jobs' as string)
+const tabAtom = atom({ plugin: 'session-flow', key: 'tab' } as const, 'task' as string)
 const hiddenAtom = atom({ plugin: 'session-flow', key: 'paneHidden' } as const, false)
 const treeAtom = atom({ plugin: 'session-flow', key: 'tree' } as const, null as FlowTree | null)
 const selAtom = atom({ plugin: 'session-flow', key: 'sel' } as const, '')
@@ -196,8 +199,9 @@ async function paneShown($: EngineInterface) {
 /** Runs flow.py tree --json; keeps the last good tree when a read fails. Never throws. */
 export async function readTree($: EngineInterface, force = false) {
   if (busy || mode === 'off') return
-  // The timer reads only while the Jobs tab is in view.
-  if (!force && ((await read($, tabAtom)) !== 'jobs' || !(await paneShown($)))) return
+  // The timer reads only while the Task or All jobs tab is in view.
+  const tab = await read($, tabAtom)
+  if (!force && ((tab !== 'task' && tab !== 'jobs') || !(await paneShown($)))) return
   busy = true
   try {
     const cwd = await $.session.cwd().catch(() => '')
@@ -214,12 +218,12 @@ export async function readTree($: EngineInterface, force = false) {
   }
 }
 
-/** auto: opens the pane on the Jobs tab once per chat (not after Hide); says how to show it if it waits undrawn. */
+/** auto: opens the pane on the Task tab once per chat (not after Hide); says how to show it if it waits undrawn. */
 export async function autoOpen($: EngineInterface) {
   if (mode !== 'auto' || autoOpened) return
   autoOpened = true
   if (await read($, hiddenAtom)) return
-  await update($, tabAtom, () => 'jobs')
+  await update($, tabAtom, () => 'task')
   const r = await $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
   if (r && !r.isPlaced) $.ui.toast('The Session flow pane is open but waits for a wider window: type /flow to show it now.')
 }
@@ -382,7 +386,7 @@ export async function pressRow($: EngineInterface, element: string) {
   await say($, '')
 }
 
-/** The Jobs tab's buttons; pane.tsx calls this (a plugin has one hooks module). */
+/** The tree rows' buttons (Task and All jobs); pane.tsx calls this (a plugin has one hooks module). */
 export const registerJobs = (on: Parameters<Register>[0]) => {
 
   on('ui.press', { plugin: 'session-flow', element: 'tree-go' }, async ($, e) => {
@@ -429,10 +433,29 @@ export const registerJobs = (on: Parameters<Register>[0]) => {
   })
 }
 
-/** The Jobs tab's body. */
-export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, width: number) {
+/** What the Task tab adds to the tree: this chat's to-do rows (given the tree guide to their
+ *  left) and the chat details drawn below the job. */
+export type TaskParts = { todo: (guide: string) => unknown[]; details: unknown }
+
+/** True when this chat is, or was, one of the note's chats. */
+const owns = (n: FlowNode, me: string) => !!me && n.sessions.some(s => s.id === me)
+/** The job (a root note) this chat works on, its own note or one of its subtasks'. */
+export function jobOf(tree: FlowTree | null, me: string): FlowNode | undefined {
+  const has = (n: FlowNode): boolean => owns(n, me) || n.children.some(has)
+  return (tree?.projects ?? []).flatMap(p => p.jobs).find(has)
+}
+
+/** The All jobs tab's body, or with `task` the Task tab's. */
+export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, width: number, task?: TaskParts) {
     const { Box, Text, Button } = ui
     surface = e.surface
+    if (mode === 'off' && task)
+      return (
+        <Box flexDirection="column" width={width}>
+          {task.todo('') as never}
+          {task.details as never}
+        </Box>
+      )
     if (mode === 'off') return <Text dimColor wrap="truncate-end">The job tree is off (session-flow setting "Job tree pane").</Text>
 
     const inner = width - 2
@@ -525,6 +548,8 @@ export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
       rows.push(treeRow(`${n.note}|@`, `${cont}${last ? '└ ' : '├ '}`, nameText(n, n.verdict), n.sessions.length > 1 ? null : mark(n.verdict, n, isMine(n))))
       const below = `${cont}${last ? '  ' : '│ '}`
       chain(n, `${below}${n.children.length ? '│ ' : '  '}`)
+      // Task tab: this chat's to-do list sits under its own row.
+      if (task && owns(n, me)) rows.push(...task.todo(`${below}${n.children.length ? '│ ' : '  '}`))
       n.children.forEach((c, i) => child(c, below, i === n.children.length - 1))
     }
     // A job's own row: the mother session of a feature (under its section) or a standalone
@@ -558,7 +583,45 @@ export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
       top(n, '')
     }
 
-    for (const p of tree?.projects ?? []) {
+    if (task) {
+      const root = jobOf(tree, me)
+      const look = root ? LOOK[root.verdict] : undefined
+      if (root && look) {
+        // The job's name in plain words, its status on the right; then its chat name and progress.
+        rows.push(
+          row(
+            'task-h',
+            <Button key={`tr:${root.note}|@`} plain onPress={() => undefined}>
+              <Text wrap="truncate-end" bold>
+                {sel === `${root.note}|@` ? <Text color={ACCENT}>{'› '}</Text> : null}
+                <Text color={look.color} dimColor={!look.color}>{`${look.glyph} `}</Text>
+                {root.name}
+              </Text>
+            </Button>,
+            mark(root.verdict, root, isMine(root)),
+          ),
+        )
+        rows.push(
+          row(
+            'task-s',
+            <Text dimColor wrap="truncate-end">{`  ${prefixed(root).replace(/:.*$/, '')}${root.started ? ` · started ${root.started}` : ''}`}</Text>,
+            root.total ? progress(root) : null,
+          ),
+        )
+        if (owns(root, me)) rows.push(...task.todo(''))
+        if (root.children.length) rows.push(<Text key="task-sub" dimColor wrap="truncate-end">{'Subtasks'}</Text>)
+        root.children.forEach((c, i) => child(c, '', i === root.children.length - 1))
+      } else {
+        rows.push(
+          ...wrapLines(tree === null ? 'Reading jobs…' : 'This chat is not part of a session-flow job.', inner).map((line, j) => (
+            <Text key={`tn${j}`} dimColor>{line}</Text>
+          )),
+        )
+        rows.push(...task.todo(''))
+      }
+    }
+
+    for (const p of task ? [] : tree?.projects ?? []) {
       if (!p.jobs.length) continue
       rows.push(<Text key={`p:${p.path}`} dimColor wrap="truncate-end">{`${p.name} ${'─'.repeat(Math.max(2, inner - p.name.length - 1))}`}</Text>)
       const shown = p.jobs.filter(j => !j.hidden)
@@ -656,6 +719,13 @@ export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
 
     const nodes = allNodes(tree)
     const live = nodes.filter(n => n.verdict === 'running').length
+    if (task)
+      return (
+        <Box flexDirection="column" width={width}>
+          {rows as never}
+          {task.details ? <Box key="details" marginTop={1} flexDirection="column" width={width}>{task.details as never}</Box> : null}
+        </Box>
+      )
     return (
       <Box flexDirection="column" width={width}>
         {tree === null ? <Text dimColor>Reading jobs…</Text> : null}

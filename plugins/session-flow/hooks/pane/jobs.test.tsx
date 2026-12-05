@@ -424,8 +424,8 @@ test('the Task tab shows only the job of this chat: its name, status and subtask
   expect(all).toContain('The job')
   expect(all).toContain('Waiting on 2')
   expect(all).toContain('feat[A1] · started 2026-12-01')
-  expect(all).toContain('feat[A1.1]: Build it')
-  expect(all).toContain('docs[A1.2]: Write docs')
+  expect(all).toContain('A1.1  Build it')
+  expect(all).toContain('A1.2  Write docs')
   expect(all).not.toContain('Login timeout')
   // This chat is the job's mother chat: its to-do list sits right under the job.
   expect(all).toContain('To-do')

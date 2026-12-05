@@ -13,15 +13,22 @@ export const TABS = [
   { id: 'settings', label: 'Settings', short: 'Set', ready: true },
 ] as const
 export type TabId = (typeof TABS)[number]['id']
-/** The tab bar fits `width` columns: full labels 2 apart, else short labels 1 apart (Hide stays). */
+/** Each tab is drawn as a pill, one space either side of its label; the active one filled. */
+export const pill = (label: string) => ` ${label} `
+/** The close mark at the bar's right end. */
+export const CLOSE = '✕'
+/** The tab bar fits `width` columns: full labels 2 apart, else 1 apart, else short labels 1 apart
+ *  (the close mark stays, 2 columns from the last tab). */
 export function tabLayout(ids: readonly string[], width: number): { gap: number; short: boolean } {
   const tabs = TABS.filter(t => ids.includes(t.id))
   const fits = (gap: number, short: boolean) =>
-    tabs.reduce((n, t) => n + (short ? t.short : t.label).length, 0) + gap * Math.max(0, tabs.length - 1) + 2 + 'Hide'.length <= width
+    tabs.reduce((n, t) => n + pill(short ? t.short : t.label).length, 0) + gap * Math.max(0, tabs.length - 1) + 2 + CLOSE.length <= width
   if (fits(2, false)) return { gap: 2, short: false }
   if (fits(1, false)) return { gap: 1, short: false }
   return { gap: 1, short: true }
 }
+/** A thin rule `width` columns long, used to part the pane's blocks. */
+export const rule = (width: number) => '─'.repeat(Math.max(2, width))
 export const READY_TABS: readonly TabId[] = TABS.filter(t => t.ready).map(t => t.id)
 
 // The state the tabs share is kept under the keys 'tab' (the tab shown) and 'paneHidden' (Hide

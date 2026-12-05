@@ -705,10 +705,13 @@ export async function drawDetails($: EngineInterface, e: SlotEvent, ui: SlotUi, 
     <Box flexDirection="column" width={width}>
       <Text key="dh" dimColor wrap="truncate-end">{`Chat details ${'─'.repeat(Math.max(2, width - 14))}`}</Text>
       {head ? <Text key="cost" dimColor wrap="truncate-end">{head}</Text> : null}
-      {section('helpers', 'Helpers', helpers.length ? `${working} working · ${helpers.length}` : '', helperBody)}
-      {section('connectors', 'Connectors', String(conns.length), connectorBody)}
-      {section('files', 'Context files', String(files.length), fileBody)}
-      {section('skills', 'Skills', String(skills.length), skillBody)}
+      <Box key="dgap" height={1} flexShrink={0} />
+      <Box key="dsecs" flexDirection="column" gap={1} width={width}>
+        {section('helpers', 'Helpers', helpers.length ? `${working} working · ${helpers.length}` : '', helperBody)}
+        {section('connectors', 'Connectors', String(conns.length), connectorBody)}
+        {section('files', 'Context files', String(files.length), fileBody)}
+        {section('skills', 'Skills', String(skills.length), skillBody)}
+      </Box>
     </Box>
   )
 }

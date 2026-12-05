@@ -587,30 +587,64 @@ export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
       const root = jobOf(tree, me)
       const look = root ? LOOK[root.verdict] : undefined
       if (root && look) {
-        // The job's name in plain words, its status on the right; then its chat name and progress.
+        // The job as a header card: its name and status, then its chat name and progress.
+        const card = inner - 4
+        const cardRow = (key: string, left: unknown, right: unknown) => (
+          <Box key={key} flexDirection="row" justifyContent="space-between" width={card} height={1} gap={1}>
+            <Box flexShrink={1} flexGrow={1} height={1} overflow="hidden">
+              {left as never}
+            </Box>
+            {right ? <Box flexShrink={0}>{right as never}</Box> : null}
+          </Box>
+        )
         rows.push(
-          row(
-            'task-h',
-            <Button key={`tr:${root.note}|@`} plain onPress={() => undefined}>
-              <Text wrap="truncate-end" bold>
-                {sel === `${root.note}|@` ? <Text color={ACCENT}>{'› '}</Text> : null}
+          <Box key="task-card" flexDirection="column" borderStyle="round" paddingX={1} width={inner} flexShrink={0}>
+            {cardRow(
+              'task-h',
+              <Button key={`tr:${root.note}|@`} plain onPress={() => undefined}>
+                <Text wrap="truncate-end" bold>
+                  {sel === `${root.note}|@` ? <Text color={ACCENT}>{'› '}</Text> : null}
+                  {root.name}
+                </Text>
+              </Button>,
+              <Text>
                 <Text color={look.color} dimColor={!look.color}>{`${look.glyph} `}</Text>
-                {root.name}
-              </Text>
-            </Button>,
-            mark(root.verdict, root, isMine(root)),
-          ),
+                {mark(root.verdict, root, isMine(root)) as never}
+              </Text>,
+            )}
+            {cardRow(
+              'task-s',
+              <Text dimColor wrap="truncate-end">{`${prefixed(root).replace(/:.*$/, '')}${root.started ? ` · started ${root.started}` : ''}`}</Text>,
+              root.total ? progress(root) : null,
+            )}
+          </Box>,
         )
-        rows.push(
-          row(
-            'task-s',
-            <Text dimColor wrap="truncate-end">{`  ${prefixed(root).replace(/:.*$/, '')}${root.started ? ` · started ${root.started}` : ''}`}</Text>,
-            root.total ? progress(root) : null,
-          ),
+        rows.push(<Box key="task-gap" height={1} flexShrink={0} />)
+        if (owns(root, me)) {
+          rows.push(...task.todo('  '))
+          if (root.children.length) rows.push(<Box key="todo-gap" height={1} flexShrink={0} />)
+        }
+        // Subtasks with room between them: a status mark, the short task code, the name; this
+        // chat's own row bold, with its to-do list set in under it.
+        const taskName = (n: FlowNode, v: FlowVerdict, mine: boolean) => (
+          <Text>
+            <Text color={LOOK[v].color} dimColor={!LOOK[v].color}>{`${LOOK[v].glyph}  `}</Text>
+            {n.code ? <Text dimColor>{`${n.code}  `}</Text> : null}
+            <Text bold={mine} color={mine ? ACCENT : undefined} dimColor={!mine && (LOOK[v].struck || v === 'pending')} strikethrough={LOOK[v].struck}>
+              {n.name}
+            </Text>
+          </Text>
         )
-        if (owns(root, me)) rows.push(...task.todo(''))
-        if (root.children.length) rows.push(<Text key="task-sub" dimColor wrap="truncate-end">{'Subtasks'}</Text>)
-        root.children.forEach((c, i) => child(c, '', i === root.children.length - 1))
+        const taskChild = (n: FlowNode, cont: string, last: boolean, topLevel: boolean) => {
+          const mine = isMine(n)
+          rows.push(treeRow(`${n.note}|@`, `${cont}${topLevel ? '' : last ? '└ ' : '├ '}`, taskName(n, n.verdict, mine), n.sessions.length > 1 ? null : mark(n.verdict, n, mine)))
+          const below = topLevel ? `${cont}${last ? '   ' : '│  '}` : `${cont}${last ? '  ' : '│ '}`
+          chain(n, below)
+          if (owns(n, me)) rows.push(...task.todo(below))
+          n.children.forEach((c, i) => taskChild(c, below, i === n.children.length - 1, false))
+          if (topLevel && !last) rows.push(<Text key={`gap:${n.note}`} dimColor>{`${cont}│`}</Text>)
+        }
+        root.children.forEach((c, i) => taskChild(c, '  ', i === root.children.length - 1, true))
       } else {
         rows.push(
           ...wrapLines(tree === null ? 'Reading jobs…' : 'This chat is not part of a session-flow job.', inner).map((line, j) => (
@@ -723,7 +757,7 @@ export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, wid
       return (
         <Box flexDirection="column" width={width}>
           {rows as never}
-          {task.details ? <Box key="details" marginTop={1} flexDirection="column" width={width}>{task.details as never}</Box> : null}
+          {task.details ? <Box key="details" marginTop={2} flexDirection="column" width={width}>{task.details as never}</Box> : null}
         </Box>
       )
     return (

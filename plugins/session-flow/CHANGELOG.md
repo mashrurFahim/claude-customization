@@ -2,6 +2,11 @@
 
 Details, decisions and measurements for each version: [docs/all-in-one-design.md](docs/all-in-one-design.md).
 
+## 1.18.0 (2026-12-05)
+- Pane looks less cramped. The tab bar draws the active tab as a filled pill, the others 2 columns apart, Hide as a small ✕, and a thin rule under the bar.
+- Task tab: the job sits in a rounded header card (name, status, chat name, progress). Its subtasks get a blank connector row between them and show the short task code and name (`A1.2  Write docs`); this chat's own row is bold, with its to-do list set in under it.
+- Chat details: a blank row under its header and between its folding sections.
+
 ## 1.17.0 (2026-12-05)
 - Task codes use dots, not bars: `feat[A1.2.1]` instead of `feat[A1|2|1]`, in chat names, notes, flow.py output, the band and the pane. Codes are worked out from the note folders, so older notes show with dots too.
 - Subtasks nest at most 3 levels below a job (1, 1.1, 1.1.1): `flow add` on a third-level note refuses (do that work in its chat as to-do items), and `flow tree` / the pane draw no deeper.

@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import { moduleOn } from '../core/config'
 import { drawReplay, opened as replayOpened, pressReplay, stepCount } from '../modules/replay'
 import { drawDetails, pressChat, startChatTab, todoDrawer } from './chat'
-import { ACCENT, PANE, READY_TABS, TABS, TITLE, tabLayout } from './common'
+import { ACCENT, CLOSE, PANE, READY_TABS, TABS, TITLE, pill, rule, tabLayout } from './common'
 import { drawJobs, jobsBash, pressRow, readTree, registerJobs, startJobs } from './jobs'
 import { drawSettings, pressSettings } from './settings'
 
@@ -15,7 +15,8 @@ import { drawSettings, pressSettings } from './settings'
 //   All jobs   the project's whole job tree, with each note's model and effort (jobs.tsx)
 //   Replay     the last turn's edits, one diff at a time (modules/replay.tsx; off with modules.replay)
 //   Settings   on/off per module, the token limit, the router and the opener (settings.tsx)
-// The Task tab opens it by itself in a flow chat (tree_pane auto). Hide closes it and keeps it
+// The Task tab opens it by itself in a flow chat (tree_pane auto). Hide (the ✕ at the tab bar's
+// right end; the active tab is a filled pill, a rule parts the bar from the body) closes it and keeps it
 // from opening by itself in this chat until /flow; both the tab and Hide are kept in $.state.
 
 // Shared with jobs.tsx (same keys). Kept per chat in $.state.
@@ -136,16 +137,22 @@ export const registerPane = (on: Parameters<Register>[0]) => {
           <Box flexDirection="row" gap={bar.gap}>
             {TABS.filter(t => tabs.includes(t.id)).map(t => (
               <Button key={`tab-${t.id}`} plain onPress={() => undefined}>
-                <Text color={t.id === tab ? ACCENT : undefined} dimColor={t.id !== tab} bold={t.id === tab} underline={t.id === tab}>
-                  {bar.short ? t.short : t.label}
-                </Text>
+                {t.id === tab ? (
+                  <Text color={ACCENT} inverse bold>
+                    {pill(bar.short ? t.short : t.label)}
+                  </Text>
+                ) : (
+                  <Text dimColor>{pill(bar.short ? t.short : t.label)}</Text>
+                )}
               </Button>
             ))}
           </Box>
           <Button key="pane-hide" plain dimColor onPress={() => undefined}>
-            Hide
+            {CLOSE}
           </Button>
         </Box>
+        <Text key="tabs-rule" dimColor wrap="truncate-end">{rule(width)}</Text>
+        <Box key="tabs-gap" height={1} flexShrink={0} />
         {body as never}
       </Box>
     )

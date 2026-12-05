@@ -1,6 +1,6 @@
 {
   "name": "session-flow",
-  "version": "1.4.0",
+  "version": "1.17.0",
   "description": "One job per chat, with notes that roll up: split work into subtasks that run one at a time in fresh sessions, hand off at the token limit, and a band above the prompt for any step it can't do by itself",
   "author": {
     "name": "mashrurFahim"
@@ -49,13 +49,25 @@
     "token_limit": {
       "type": "number",
       "title": "Token limit (thousands)",
-      "description": "Context size, in thousands of tokens, at which a session hands off to a fresh one: 250 means 250K",
-      "default": 250
+      "description": "Context size, in thousands of tokens, at which a session hands off to a fresh one: 150 means 150K",
+      "default": 150
+    },
+    "cold_handoff": {
+      "type": "number",
+      "title": "Cold-chat handoff (thousands)",
+      "description": "A chat at least this big whose prompt cache has gone cold gets a handoff offer before the next message re-writes it: 100 means 100K, 0 turns it off",
+      "default": 100
+    },
+    "router": {
+      "type": "boolean",
+      "title": "Model router",
+      "description": "Suggest a model and effort for each job and subtask from its type and size (shown before it runs; you can pick another). Off: new chats start on Claude Code's default model unless you pick one",
+      "default": true
     },
     "tree_pane": {
       "type": "string",
       "title": "Job tree pane",
-      "description": "The pane that shows this project's jobs (/flow-tree): auto opens it when the chat is part of a job, manual only with /flow-tree, off never",
+      "description": "The Session flow pane (/flow): auto opens it on the Jobs tab when the chat is part of a job, manual only with /flow, off never (and no job tree; the This chat tab still works)",
       "options": [
         "auto",
         "manual",

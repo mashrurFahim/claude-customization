@@ -1,12 +1,18 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import type { FlowNode, FlowSession, FlowTree, FlowVerdict } from '../types'
-import { copy, flow, flowContext, lastLines, openUrl, sq } from './shared'
-import type { FlowCtx } from './shared'
+import type { FlowModel, FlowNode, FlowSession, FlowTree, FlowVerdict } from '../../types'
+import type { SlotEvent, SlotUi } from '../band/slots'
+import { copyText as copy, flowContext, lastLines, openUrl, runFlow as flow, sq } from '../core/platform'
+import type { FlowCtx } from '../core/platform'
+import { PICK_MODELS, modelLabel, nextEffort, pickText } from '../core/state'
+import { ACCENT, BAD, GOOD, INFO, PANE, TITLE, arr, clip, num, obj, plural, str, wrapLines } from './common'
 
-// The job tree pane: every session-flow job of the project this chat is in, its subtasks
-// nested, each with a verdict. flow.py works everything out (`flow.py tree --json --cwd
+// The pane's Task and All jobs tabs (until 1.10.0 the whole job tree pane). All jobs: every
+// session-flow job of the project this chat is in, its subtasks nested, each with a verdict.
+// Task (drawJobs with `task`): only the job this chat belongs to (for a subtask chat, the job it
+// is under): the job's name and status, its subtasks, and this chat's to-do list under this
+// chat's row; then the chat details. Rows act the same in both tabs. flow.py works everything out (`flow.py tree --json --cwd
 // <chat folder>`); the pane only draws it and acts on the selected row:
 // - Go to chat: in a terminal `flow.py goto` brings the chat's tab to the front or resumes
 //   it in a new tab; in the desktop app `flow.py goto --desktop` finds the app's own id for
@@ -16,15 +22,18 @@ import type { FlowCtx } from './shared'
 //   (flow.py checks again). Terminal: `flow.py start --terminal` opens a tab. Desktop:
 //   claude://code/new?folder=&q= with the first message filled in.
 // - Open note: the NOTE.md in its default app.
+// - Model: a note that is not done shows the model and effort its next chat starts with (the
+//   router's suggestion, or the user's pick) and Opus / Sonnet / Haiku / effort / Suggested
+//   buttons, which run `flow.py model <note> ...`. The router never picks by itself.
 // Each feature has its own section, '[A1] <feature> · YYYY-MM-DD' (its task code and start
 // date), with the mother session and its subtasks nested below; a job of any other type (a
 // standalone fix, improvement, docs ...) is listed under the project with no section. Rows carry
-// the chat name: Git-style prefix and task code (feat[A1]:, fix[A1|2]:, docs[B1]:). Finished
+// the chat name: Git-style prefix and task code (feat[A1]:, fix[A1.2]:, docs[B1]:). Finished
 // sections stay until the user presses Remove section on the section header: that runs
 // `flow.py hide`, which only hides it from the pane (notes and chats are kept); the
 // "N removed" row lists them again with Show section again (`flow.py unhide`).
 // The install question "Job tree pane" (option tree_pane): auto opens the pane by itself when
-// this chat is part of a job, manual only with /flow-tree, off never.
+// this chat is part of a job, manual only with /flow or /flow-tree, off never.
 // Auto-open, right when the chat starts, for every chat session-flow makes or claims:
 // - a session-flow first message ("Run the session-flow skill. Your note: ..."), which every
 //   subtask, fix, relay successor and woken parent gets: the pane opens in prompt.submit,
@@ -33,20 +42,16 @@ import type { FlowCtx } from './shared'
 // - a new job's root (or a chat that claims a note later): right after a Bash call that runs
 //   `flow.py new` or `flow.py claim`, the tree is read again and the pane opens.
 // - session start: one read, for a chat that already owns a live note (a resumed one).
-// The 5 s timer only refreshes a pane that is shown; it is not what opens it. If an open
+// The 5 s timer only refreshes a pane that is shown on the Task or All jobs tab; it is not what opens it. If an open
 // waits undrawn (a narrow terminal), one toast says how to show it. Once per chat: a pane the
 // person closes stays closed.
 
-const PANE = 'session-flow-tree'
-const TITLE = 'Session flow'
 const EVERY_MS = 5000
 const NO_JOBS = 'No session-flow jobs in this project yet.'
 
-const ACCENT = '#d97757'
-const INFO = '#2563eb'
-const GOOD = '#16a34a'
-const BAD = '#dc2626'
-
+// Shared with pane.tsx (same keys): the tab shown, and Hide.
+const tabAtom = atom({ plugin: 'session-flow', key: 'tab' } as const, 'task' as string)
+const hiddenAtom = atom({ plugin: 'session-flow', key: 'paneHidden' } as const, false)
 const treeAtom = atom({ plugin: 'session-flow', key: 'tree' } as const, null as FlowTree | null)
 const selAtom = atom({ plugin: 'session-flow', key: 'sel' } as const, '')
 const saidAtom = atom({ plugin: 'session-flow', key: 'said' } as const, '')
@@ -54,7 +59,7 @@ const hiddenOpenAtom = atom({ plugin: 'session-flow', key: 'hiddenOpen' } as con
 
 /** Git-style prefix per task type (feature is 'feat'; every other type is its own prefix). */
 const prefixOf = (type: string) => (type === 'feature' ? 'feat' : type)
-/** The chat name: flow.py's title, else built the same way: 'feat[A1|2]: <name>'. */
+/** The chat name: flow.py's title, else built the same way: 'feat[A1.2]: <name>'. */
 export const prefixed = (n: Pick<FlowNode, 'type' | 'name'> & Partial<Pick<FlowNode, 'code' | 'title'>>) => {
   if (n.title) return n.title
   const pre = prefixOf(n.type)
@@ -84,32 +89,26 @@ const FLOW_PROMPT = /Run the session-flow skill\. Your note: \S+NOTE\.md/
 const CLAIMS = /flow\.py['"]?\s+(?:new|claim)\b/
 export const isFlowPrompt = (text: string) => FLOW_PROMPT.test(text)
 export const claimsNote = (command: string) => CLAIMS.test(command)
-
-const str = (v: unknown) => (typeof v === 'string' ? v : '')
-const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-const arr = (v: unknown) => (Array.isArray(v) ? (v as unknown[]) : [])
-const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 const verdictOf = (v: unknown): FlowVerdict => (typeof v === 'string' && VERDICTS.has(v as FlowVerdict) ? (v as FlowVerdict) : 'pending')
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-const clip = (s: string, n = 70) => {
-  const flat = s.replace(/\s+/g, ' ').trim()
-  return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat
+
+function modelOf(raw: unknown): FlowModel {
+  const o = obj(raw)
+  const how = str(o.how)
+  return {
+    model: str(o.model),
+    effort: str(o.effort),
+    how: how === 'picked' || how === 'suggested' ? how : '',
+    suggested: str(o.suggested),
+    why: str(o.why),
+  }
 }
 
-/** Words wrapped to `width` columns. */
-function wrapLines(text: string, width: number): string[] {
-  const lines: string[] = []
-  let cur = ''
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    if (!cur) cur = word
-    else if (cur.length + 1 + word.length <= width) cur += ` ${word}`
-    else {
-      lines.push(cur)
-      cur = word
-    }
-  }
-  if (cur || !lines.length) lines.push(cur)
-  return lines
+/** The pane's model line for a note: 'Sonnet 5.5 · low (suggested: docs, M)'. */
+export const modelLine = (m: FlowModel) => {
+  const now = pickText(m.model, m.effort) || "Claude Code's default"
+  if (m.how === 'picked') return `${now} (picked${m.suggested ? `; suggested ${m.suggested}` : ''})`
+  if (m.how === 'suggested') return `${now} (suggested${m.why ? `: ${m.why}` : ''})`
+  return now
 }
 
 function nodeOf(raw: unknown): FlowNode {
@@ -133,6 +132,7 @@ function nodeOf(raw: unknown): FlowNode {
     }),
     done: num(o.done),
     total: num(o.total),
+    model: modelOf(o.model),
     startable: o.startable === true,
     children: arr(o.children).map(nodeOf),
   }
@@ -197,9 +197,11 @@ async function paneShown($: EngineInterface) {
 }
 
 /** Runs flow.py tree --json; keeps the last good tree when a read fails. Never throws. */
-async function readTree($: EngineInterface, force = false) {
+export async function readTree($: EngineInterface, force = false) {
   if (busy || mode === 'off') return
-  if (!force && !(await paneShown($))) return
+  // The timer reads only while the Task or All jobs tab is in view.
+  const tab = await read($, tabAtom)
+  if (!force && ((tab !== 'task' && tab !== 'jobs') || !(await paneShown($)))) return
   busy = true
   try {
     const cwd = await $.session.cwd().catch(() => '')
@@ -216,15 +218,19 @@ async function readTree($: EngineInterface, force = false) {
   }
 }
 
-/** auto: opens the pane once per chat; says how to show it if it waits undrawn. */
-async function autoOpen($: EngineInterface) {
+/** auto: opens the pane on the Task tab once per chat (not after Hide); says how to show it if it waits undrawn. */
+export async function autoOpen($: EngineInterface) {
   if (mode !== 'auto' || autoOpened) return
   autoOpened = true
+  if (await read($, hiddenAtom)) return
+  await update($, tabAtom, () => 'task')
   const r = await $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
-  if (r && !r.isPlaced) $.ui.toast('The Session flow pane is open but waits for a wider window: type /flow-tree to show it now.')
+  if (r && !r.isPlaced) $.ui.toast('The Session flow pane is open but waits for a wider window: type /flow to show it now.')
 }
 
-const say = ($: EngineInterface, text: string) => update($, saidAtom, () => text)
+function say($: EngineInterface, text: string) {
+  return update($, saidAtom, () => text)
+}
 
 /** Go to chat for the selected row. */
 async function goTo($: EngineInterface) {
@@ -278,27 +284,43 @@ async function startChat($: EngineInterface) {
   if (desk) {
     const url = `claude://code/new?folder=${encodeURIComponent(folder)}&q=${encodeURIComponent(prompt)}`
     if (await openUrl($, url)) {
-      await say($, 'A new chat is open with its first message filled in. Press Return there.')
+      const pick = pickText(str(step.model), str(step.effort))
+      await say($, `A new chat is open with its first message filled in.${pick ? ` Pick ${pick} in its model menu, then press Return.` : ' Press Return there.'}`)
       return
     }
     const copied = await copy($, prompt, surface)
     await say($, `The new chat did not open.${copied ? ' Its first message is copied: start a chat in the folder and paste it.' : ''}`)
     return
   }
-  const cmd = `cd ${sq(folder)} && claude ${sq(prompt.replace(/\n/g, ' '))}`
+  const model = str(step.model)
+  const effort = str(step.effort)
+  const flags = `${model ? ` --model ${sq(model)}` : ''}${effort ? ` --effort ${sq(effort)}` : ''}`
+  const cmd = `cd ${sq(folder)} && claude${flags} ${sq(prompt.replace(/\n/g, ' '))}`
   const copied = await copy($, cmd, surface)
   await say($, `No tab could be opened here. ${copied ? 'Copied the command: paste it in a terminal.' : `Run: ${cmd}`}`)
+}
+
+/** The model picker: store a pick (or drop it: 'suggested') in the selected note. */
+async function pickModel($: EngineInterface, words: (n: FlowNode) => string[]) {
+  const pick = selected(await read($, treeAtom), await read($, selAtom))
+  if (!pick || pick.section || pick.node.status === 'done') return
+  const r = await flow($, ctx, ['model', pick.node.note, ...words(pick.node)])
+  if (r.exitCode !== 0) {
+    await say($, `Model not changed: ${clip(lastLines(r.stderr, 1) || 'no answer')}`)
+    return
+  }
+  // flow.py's first line: '<title>: Model: Sonnet 5.5 · high (picked; suggested ...).'
+  const first = r.stdout.trim().split('\n')[0] ?? ''
+  const what = first.replace(/^.*?: (?=(Model|Suggested):)/, '') || 'Model changed.'
+  const open = pick.node.status !== 'pending'
+  await say($, `${what}${open ? ' Its chat is open and keeps its model; the next chat on it (a relay) starts with this.' : ''}`)
+  await readTree($, true)
 }
 
 async function openNote($: EngineInterface) {
   const pick = selected(await read($, treeAtom), await read($, selAtom))
   if (!pick?.node.note) return
   await say($, (await openUrl($, pick.node.note)) ? 'Opened the note.' : `Could not open ${pick.node.note}`)
-}
-
-async function openPane($: EngineInterface) {
-  await $.ui.open({ id: PANE, title: TITLE })
-  void readTree($, true)
 }
 
 async function closeBox($: EngineInterface) {
@@ -330,43 +352,42 @@ async function setHidden($: EngineInterface, hide: boolean) {
   await readTree($, true)
 }
 
-/** Called from the plugin's one session.start hook (register.tsx). */
-export async function startPane($: EngineInterface, options: PluginOptions) {
+/** The tree pane setting (tree_pane): auto, manual or off. */
+export const jobsMode = () => mode
+
+/** Called from the plugin's one session.start hook (through pane.tsx). */
+export async function startJobs($: EngineInterface, options: PluginOptions) {
   const m = String((options as Record<string, unknown>)?.tree_pane ?? 'auto')
   mode = ['auto', 'manual', 'off'].includes(m) ? m : 'auto'
   if (mode === 'off') return
   ctx = await flowContext($)
   autoOpened = false
-  await $.command.register({ name: 'flow-tree', description: 'Show the session-flow jobs of this project in a pane' })
   if (!timer) timer = $.clock.every(EVERY_MS, () => void readTree($).catch(() => undefined))
   await readTree($, true).catch(() => undefined)
 }
 
-/** The pane's hooks; register.tsx calls this (a plugin has one hooks module). */
-export const registerPane = (on: Parameters<Register>[0]) => {
-  on('command.run', { command: 'flow-tree' }, async $ => {
-    if (mode === 'off') return { text: 'The job tree pane is off (session-flow setting "Job tree pane").' }
-    await openPane($)
-    return { text: 'Opened the Session flow pane.' }
-  })
+/** A session-flow first message: open the pane before the turn runs (asked, any width). */
+export async function jobsPrompt($: EngineInterface, text: string) {
+  if (mode === 'auto' && !autoOpened && isFlowPrompt(text)) {
+    await autoOpen($).catch(() => undefined)
+    void readTree($, true).catch(() => undefined)
+  }
+}
 
-  // A session-flow first message: open the pane before the turn runs (asked, any width).
-  on('prompt.submit', async ($, e, next) => {
-    if (mode === 'auto' && !autoOpened && isFlowPrompt(String(e.text ?? ''))) {
-      await autoOpen($).catch(() => undefined)
-      void readTree($, true).catch(() => undefined)
-    }
-    return next(e)
-  })
+/** `flow.py new` / `flow.py claim` just gave this chat a note: read the tree now. */
+export async function jobsBash($: EngineInterface, command: string) {
+  if (mode === 'auto' && !autoOpened && claimsNote(command)) await readTree($, true).catch(() => undefined)
+}
 
-  // `flow.py new` / `flow.py claim` just gave this chat a note: read the tree now.
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const result = await next(e)
-    if (mode === 'auto' && !autoOpened && claimsNote(String(e.command ?? ''))) {
-      await readTree($, true).catch(() => undefined)
-    }
-    return result
-  })
+/** A tree row: tr:<note>|<session or @> (or tr:§<note>, a section) selects it; again clears it. */
+export async function pressRow($: EngineInterface, element: string) {
+  const sel = element.slice(3)
+  await update($, selAtom, cur => (cur === sel ? '' : sel))
+  await say($, '')
+}
+
+/** The tree rows' buttons (Task and All jobs); pane.tsx calls this (a plugin has one hooks module). */
+export const registerJobs = (on: Parameters<Register>[0]) => {
 
   on('ui.press', { plugin: 'session-flow', element: 'tree-go' }, async ($, e) => {
     void goTo($).catch(err => say($, `Failed: ${clip(String(err))}`))
@@ -374,6 +395,20 @@ export const registerPane = (on: Parameters<Register>[0]) => {
   })
   on('ui.press', { plugin: 'session-flow', element: 'tree-start' }, async ($, e) => {
     void startChat($).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  for (const m of PICK_MODELS) {
+    on('ui.press', { plugin: 'session-flow', element: `tree-model-${m}` }, async ($, e) => {
+      void pickModel($, () => [m]).catch(err => say($, `Failed: ${clip(String(err))}`))
+      return { element: e.element }
+    })
+  }
+  on('ui.press', { plugin: 'session-flow', element: 'tree-effort' }, async ($, e) => {
+    void pickModel($, n => [nextEffort(n.model.effort)]).catch(err => say($, `Failed: ${clip(String(err))}`))
+    return { element: e.element }
+  })
+  on('ui.press', { plugin: 'session-flow', element: 'tree-model-reset' }, async ($, e) => {
+    void pickModel($, () => ['suggested']).catch(err => say($, `Failed: ${clip(String(err))}`))
     return { element: e.element }
   })
   on('ui.press', { plugin: 'session-flow', element: 'tree-note' }, async ($, e) => {
@@ -396,19 +431,33 @@ export const registerPane = (on: Parameters<Register>[0]) => {
     void setHidden($, false).catch(err => say($, `Failed: ${clip(String(err))}`))
     return { element: e.element }
   })
-  // A tree row: tr:<note>|<session or @> (or tr:§<note>, a section) selects it; again clears it.
-  on('ui.press', { plugin: 'session-flow' }, async ($, e, next) => {
-    if (!e.element.startsWith('tr:')) return next(e)
-    const sel = e.element.slice(3)
-    await update($, selAtom, cur => (cur === sel ? '' : sel))
-    await say($, '')
-    return { element: e.element }
-  })
+}
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+/** What the Task tab adds to the tree: this chat's to-do rows (given the tree guide to their
+ *  left) and the chat details drawn below the job. */
+export type TaskParts = { todo: (guide: string) => unknown[]; details: unknown }
+
+/** True when this chat is, or was, one of the note's chats. */
+const owns = (n: FlowNode, me: string) => !!me && n.sessions.some(s => s.id === me)
+/** The job (a root note) this chat works on, its own note or one of its subtasks'. */
+export function jobOf(tree: FlowTree | null, me: string): FlowNode | undefined {
+  const has = (n: FlowNode): boolean => owns(n, me) || n.children.some(has)
+  return (tree?.projects ?? []).flatMap(p => p.jobs).find(has)
+}
+
+/** The All jobs tab's body, or with `task` the Task tab's. */
+export async function drawJobs($: EngineInterface, e: SlotEvent, ui: SlotUi, width: number, task?: TaskParts) {
+    const { Box, Text, Button } = ui
     surface = e.surface
-    const width = Math.max(24, e.props.bodyColumns)
+    if (mode === 'off' && task)
+      return (
+        <Box flexDirection="column" width={width}>
+          {task.todo('') as never}
+          {task.details as never}
+        </Box>
+      )
+    if (mode === 'off') return <Text dimColor wrap="truncate-end">The job tree is off (session-flow setting "Job tree pane").</Text>
+
     const inner = width - 2
     const tree = await read($, treeAtom)
     const sel = await read($, selAtom)
@@ -499,6 +548,8 @@ export const registerPane = (on: Parameters<Register>[0]) => {
       rows.push(treeRow(`${n.note}|@`, `${cont}${last ? '└ ' : '├ '}`, nameText(n, n.verdict), n.sessions.length > 1 ? null : mark(n.verdict, n, isMine(n))))
       const below = `${cont}${last ? '  ' : '│ '}`
       chain(n, `${below}${n.children.length ? '│ ' : '  '}`)
+      // Task tab: this chat's to-do list sits under its own row.
+      if (task && owns(n, me)) rows.push(...task.todo(`${below}${n.children.length ? '│ ' : '  '}`))
       n.children.forEach((c, i) => child(c, below, i === n.children.length - 1))
     }
     // A job's own row: the mother session of a feature (under its section) or a standalone
@@ -532,7 +583,45 @@ export const registerPane = (on: Parameters<Register>[0]) => {
       top(n, '')
     }
 
-    for (const p of tree?.projects ?? []) {
+    if (task) {
+      const root = jobOf(tree, me)
+      const look = root ? LOOK[root.verdict] : undefined
+      if (root && look) {
+        // The job's name in plain words, its status on the right; then its chat name and progress.
+        rows.push(
+          row(
+            'task-h',
+            <Button key={`tr:${root.note}|@`} plain onPress={() => undefined}>
+              <Text wrap="truncate-end" bold>
+                {sel === `${root.note}|@` ? <Text color={ACCENT}>{'› '}</Text> : null}
+                <Text color={look.color} dimColor={!look.color}>{`${look.glyph} `}</Text>
+                {root.name}
+              </Text>
+            </Button>,
+            mark(root.verdict, root, isMine(root)),
+          ),
+        )
+        rows.push(
+          row(
+            'task-s',
+            <Text dimColor wrap="truncate-end">{`  ${prefixed(root).replace(/:.*$/, '')}${root.started ? ` · started ${root.started}` : ''}`}</Text>,
+            root.total ? progress(root) : null,
+          ),
+        )
+        if (owns(root, me)) rows.push(...task.todo(''))
+        if (root.children.length) rows.push(<Text key="task-sub" dimColor wrap="truncate-end">{'Subtasks'}</Text>)
+        root.children.forEach((c, i) => child(c, '', i === root.children.length - 1))
+      } else {
+        rows.push(
+          ...wrapLines(tree === null ? 'Reading jobs…' : 'This chat is not part of a session-flow job.', inner).map((line, j) => (
+            <Text key={`tn${j}`} dimColor>{line}</Text>
+          )),
+        )
+        rows.push(...task.todo(''))
+      }
+    }
+
+    for (const p of task ? [] : tree?.projects ?? []) {
       if (!p.jobs.length) continue
       rows.push(<Text key={`p:${p.path}`} dimColor wrap="truncate-end">{`${p.name} ${'─'.repeat(Math.max(2, inner - p.name.length - 1))}`}</Text>)
       const shown = p.jobs.filter(j => !j.hidden)
@@ -600,6 +689,26 @@ export const registerPane = (on: Parameters<Register>[0]) => {
               <Text color={INFO}>Open note ›</Text>
             </Button>
           </Box>
+          {!pick.section && pick.node.status !== 'done' ? (
+            <Text key="model" dimColor wrap="truncate-end">{`Model: ${modelLine(pick.node.model)}`}</Text>
+          ) : null}
+          {!pick.section && pick.node.status !== 'done' ? (
+            <Box key="model-pick" flexDirection="row" gap={2} width={inner - 4}>
+              {PICK_MODELS.map(m => (
+                <Button key={`tree-model-${m}`} plain onPress={() => undefined}>
+                  <Text color={pick.node.model.model === m ? ACCENT : INFO}>{`${pick.node.model.model === m ? '✓ ' : ''}${modelLabel(m)}`}</Text>
+                </Button>
+              ))}
+              <Button key="tree-effort" plain onPress={() => undefined}>
+                <Text color={INFO}>{`Effort: ${pick.node.model.effort || 'default'} ›`}</Text>
+              </Button>
+              {pick.node.model.how === 'picked' ? (
+                <Button key="tree-model-reset" plain onPress={() => undefined}>
+                  <Text color={INFO}>Suggested ›</Text>
+                </Button>
+              ) : null}
+            </Box>
+          ) : null}
           {pick.section && !pick.node.hidden ? (
             <Text dimColor wrap="truncate-end">Hides it here only; notes and chats are kept.</Text>
           ) : null}
@@ -610,6 +719,13 @@ export const registerPane = (on: Parameters<Register>[0]) => {
 
     const nodes = allNodes(tree)
     const live = nodes.filter(n => n.verdict === 'running').length
+    if (task)
+      return (
+        <Box flexDirection="column" width={width}>
+          {rows as never}
+          {task.details ? <Box key="details" marginTop={1} flexDirection="column" width={width}>{task.details as never}</Box> : null}
+        </Box>
+      )
     return (
       <Box flexDirection="column" width={width}>
         {tree === null ? <Text dimColor>Reading jobs…</Text> : null}
@@ -618,5 +734,4 @@ export const registerPane = (on: Parameters<Register>[0]) => {
         {rows as never}
       </Box>
     )
-  })
 }

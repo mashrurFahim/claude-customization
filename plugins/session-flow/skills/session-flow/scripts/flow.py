@@ -9,18 +9,30 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         ci, chore, revert, other. The type is stored in the note's "type:" header, the job's
         task code (A1, A2, ... B1) in "code:"; its chat is named "feat[A1]: <job>".
   flow.py claim <note>
-        The running session takes this note (records its session id and terminal tab).
+        The running session takes this note (records its session id and terminal tab) and
+        prints what it needs from it: Task, Gist in, Handoff and Children's results.
+  flow.py write <note> <section> [text]
+        Write a section (text, or stdin) without reading the note: Result and Gist out are
+        replaced; Task, Work and Handoff are added to.
   flow.py add <note> <subtask name> [--type <type>] [--task TEXT]
         Add the next subtask (a child note, status pending) under <note>. Prints its path.
-        With no --type it takes the root's type (a feature's subtasks are "feat[A1|1]:").
+        With no --type it takes the root's type (a feature's subtasks are "feat[A1.1]:").
         A done note takes any type but feature (a fix, an improvement ...); it stays done.
-  flow.py split <note>
+        --size S|M|L, --model opus|sonnet|haiku|<id> and --effort low..max: see `model`.
+  flow.py model <note> [<model>] [<effort>] | model <note> suggested | model <note> --json
+        Model router. Every note gets a suggested model and effort from its type and size
+        ("suggested:" header; add/new print it). A pick ("model:", "effort:") overrides it
+        until a chat opens on the note; start and relay open it with --model/--effort. With
+        no words: show it. "suggested" drops the pick. The router never picks by itself.
+  flow.py split <note> [--rollup auto|model]
         <note> waits; its first unfinished subtask starts in a new session. A done note
-        does not wait (it stays done): its fix or improvement just starts.
+        does not wait (it stays done): its fix or improvement just starts. When the subtasks
+        are done, flow.py rolls them up itself (auto, the default; the waiting chat is never
+        woken), or with --rollup model a fresh roll-up chat (rollup_model, rollup_effort) does.
   flow.py finish <note>
         <note> is done (refused while a subtask is open, or with no Result). Its Result rolls
-        up into the parent. Then the next subtask starts, or the parent wakes to roll up,
-        or the job is complete. Under a done parent (a fix or improvement added later) the
+        up into the parent. Then the next subtask starts, or the parent is rolled up (by
+        flow.py, or in a roll-up chat), or the job is complete. Under a done parent (a fix or improvement added later) the
         parent is not woken and stays done. The finished chat is kept, to resume later.
   flow.py relay <note>
         Token limit: a fresh session takes over the same note (refused while a subtask is
@@ -56,12 +68,15 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         The plugin's install answers -> config.json (first time: only non-defaults; later:
         only answers that changed). Hand edits to config.json are kept otherwise.
   flow.py doctor
-        Check this machine's setup and print fixes.
+        Check this machine's setup and print fixes; also what opening a chat here costs and
+        which plugins add most to it.
   flow.py hook-stop
         Stop hook: at the token limit, makes the session hand off (once).
   flow.py hook-title
         SessionStart / UserPromptSubmit hook: names a chat that owns a note "feat[A1]: <job>",
-        "fix[A1|2]: <name>" and so on (hookSpecificOutput.sessionTitle).
+        "fix[A1.2]: <name>" and so on (hookSpecificOutput.sessionTitle). On UserPromptSubmit it
+        also blocks, once, a prompt to a big chat whose cache went cold (cold_handoff), and
+        relays with no model call when the user then sends "handoff".
   flow.py tokens <transcript.jsonl>
         Print the context size of a chat.
   flow.py reap
@@ -75,6 +90,7 @@ FLOW_DESKTOP_DIR overrides the desktop app's data folder (holding claude-code-se
 """
 import contextlib
 import datetime as dt
+import glob
 import hashlib
 import io
 import json
@@ -109,7 +125,8 @@ IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
 
 DRY = os.environ.get("FLOW_DRY") == "1"
-FIELDS = ["job", "type", "code", "status", "session", "handovers", "iterm", "folder", "started", "updated"]
+FIELDS = ["job", "type", "code", "status", "rollup", "model", "effort", "suggested", "session", "handovers",
+          "iterm", "folder", "started", "updated"]
 # Task types, Git commit style (Conventional Commits, plus improve, enhance and other): the type
 # is stored in the note header and prefixes session names. Common ones first.
 TYPES = {"feature": "feat", "fix": "fix", "improve": "improve", "enhance": "enhance",
@@ -119,10 +136,17 @@ TYPE_ALIASES = {"feat": "feature", "improvement": "improve", "enhancement": "enh
                 "performance": "perf", "doc": "docs", "documentation": "docs", "tests": "test"}
 TYPE_LIST = "|".join(TYPES)
 # Task codes: each job root in a project gets one (A1..A9, B1..B9, ..., Z9, AA1, ...) in start
-# order, kept once given ("code:" header). A subtask's code adds its position: A1|2|1.
+# order, kept once given ("code:" header). A subtask's code adds its position: A1.2.1.
+# Codes are worked out from the root code and the folder position, never stored per subtask,
+# so notes from before 1.17.0 (when codes used bars, A1.2.1) show with dots too.
 CODE_RE = re.compile(r"^[A-Z]+[1-9]$")
+# Subtasks nest at most this deep below a job: 1, 1.1, 1.1.1. Deeper work is done inside that
+# chat as to-do items.
+MAX_DEPTH = 3
 SECTIONS = ["Task", "Gist in", "Work", "Result", "Gist out", "Children's results", "Handoff"]
 OPENERS = ("auto", "iterm", "terminal", "tmux", "print")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+ROLLUPS = ("auto", "model")
 FORCE_TERMINAL = False  # open-step: the band says this chat is drawn in a terminal
 NO_OFFER = False  # open-step: the step is already on the band; don't save it twice
 
@@ -167,9 +191,15 @@ def write_atomic(path, text):
 # ---------- settings ----------
 
 DEFAULTS = {
-    "token_limit": 250,           # thousands of tokens of context before a session hands off
-                                  # (250 = 250K; a value of 10000 or more is read as raw tokens)
-    "folder_limits": {},          # {"<folder>": thousands}: a different limit inside a folder
+    "token_limit": 150,           # thousands of tokens of context before a session hands off
+                                  # (150 = 150K; a value of 10000 or more is read as raw tokens)
+    "cold_handoff": 100,          # thousands: a chat this big whose prompt cache has gone cold
+                                  # gets a handoff offer before the next prompt is sent (0 = off)
+    "rollup_model": "sonnet",     # model and effort of a model roll-up chat (split --rollup model)
+    "rollup_effort": "low",
+    "router": True,               # suggest a model and effort per note; off: chats start on the
+                                  # default model unless one is picked with `flow model`
+    "folder_limits": {},         # {"<folder>": thousands}: a different limit inside a folder
     "note_root": "git",           # where a chat's notes live: "git" (git root, else the folder),
                                   # "folder" (the chat's folder), or one fixed folder path
     "separation": {"enabled": False, "protected": []},  # protected folders: manual steps only
@@ -180,9 +210,22 @@ DEFAULTS = {
     "trash_days": 7,
     "roots": [],                  # .session-flow-note folders for `tree --json` (globs allowed)
     "project_folders": [],        # parent folders whose direct subfolders are projects
+    "modules": {"flow": True, "progress": True, "meter": True, "shape": False, "inventory": True,
+                "replay": True, "reflect": False},  # band/pane modules on or off (also the pane's Settings tab): {"progress": false} hides the bar;
+                                  # flow = the band's flow steps (manual steps, wakes, model pick; off: shown in the chat only);
+                                  # meter = the context meter and Hand off button (it is then the cold-chat offer);
+                                  # shape = the Shape offer for a 120+ word prompt (Haiku, only on press; off by default);
+                                  # inventory = the pane's This chat tab (to-do, helpers, connectors, files, skills, cost);
+                                  # replay = the Replay offer after a turn with edits and the pane's Replay tab;
+                                  # reflect = the "Save this as a rule?" offer after a correction (Haiku; off by default)
+    "reflect": {"folder": ""},    # reflect.folder: where Save to folder writes rule notes ("" = ask once)
 }
 CONFIG_HELP = {
-    "token_limit": "context size, in thousands of tokens, at which a session hands off (250 = 250K)",
+    "token_limit": "context size, in thousands of tokens, at which a session hands off (150 = 150K)",
+    "cold_handoff": "thousands: offer a handoff when a chat this big has gone cold (0 = off)",
+    "rollup_model": "model of a model roll-up chat: sonnet, opus, haiku or a full model id",
+    "rollup_effort": "effort of a model roll-up chat: low, medium, high, xhigh or max",
+    "router": "true: each note gets a suggested model and effort, used unless one is picked (flow model)",
     "folder_limits": 'per-folder token limits in thousands, e.g. {"~/big-repo": 400}',
     "note_root": '"git" (default), "folder", or a fixed folder for all notes',
     "separation": 'desktop-only folders: the protected list never gets terminal tabs, e.g. {"enabled": true, "protected": ["~/Work/Company"]}',
@@ -193,6 +236,8 @@ CONFIG_HELP = {
     "trash_days": "days a retired chat stays in the trash",
     "roots": '.session-flow-note folders shown by tree --json, e.g. ["~/code/*/.session-flow-note"]',
     "project_folders": 'folders whose subfolders are projects, e.g. ["~/Work/Personal"]',
+    "modules": 'modules on or off, e.g. {"progress": false} (flow: the band\'s flow steps; progress: the task bar; meter: the context meter; shape: the Shape offer for long prompts, off by default; inventory: the pane\'s This chat tab; replay: the last turn\'s edits; reflect: the save-a-rule offer, off by default)',
+    "reflect": 'reflect module settings, e.g. {"folder": "~/Documents/rules"} (where Save to folder writes rule notes; empty = ask once)',
 }
 _CFG = None
 
@@ -221,7 +266,7 @@ def cfg():
             if k not in DEFAULTS:
                 out[k] = v
             elif valid(k, v):
-                out[k] = dict(DEFAULTS[k], **v) if isinstance(DEFAULTS[k], dict) and k == "separation" else v
+                out[k] = dict(DEFAULTS[k], **v) if isinstance(DEFAULTS[k], dict) and k in ("separation", "modules") else v
         _CFG = out
     return _CFG
 
@@ -235,8 +280,16 @@ def valid(key, v):
                 and isinstance(v.get("protected", []), list))
     if key == "folder_limits":
         return isinstance(v, dict) and all(is_num(x) for x in v.values())
+    if key == "modules":
+        return isinstance(v, dict) and all(isinstance(x, bool) for x in v.values())
+    if key == "reflect":
+        return isinstance(v, dict) and all(isinstance(x, str) for x in v.values())
     if key == "token_limit":
         return is_num(v)
+    if key == "cold_handoff":
+        return v == 0 or is_num(v)
+    if key == "rollup_effort":
+        return v in EFFORTS
     if isinstance(d, bool):
         return isinstance(v, bool)
     if isinstance(d, int):
@@ -439,6 +492,14 @@ class Note:
         new = (old + "\n\n" if old else "") + text.strip() + "\n\n"
         self.body = self.body[: m.start(2)] + new + self.body[m.end(2):]
 
+    def replace(self, name, text):
+        pat = rf"(^## {re.escape(name)}\n)(.*?)(?=^## |\Z)"
+        m = re.search(pat, self.body, re.S | re.M)
+        if not m:
+            self.append(name, text)
+            return
+        self.body = self.body[: m.start(2)] + text.strip() + "\n\n" + self.body[m.end(2):]
+
     @property
     def name(self):
         return self["job"]
@@ -491,7 +552,7 @@ class Note:
         return ""
 
     def code(self):
-        """Its task code: 'A1' for a job's root, 'A1|2|1' for subtask 2.1. A root with no code
+        """Its task code: 'A1' for a job's root, 'A1.2.1' for subtask 2.1. A root with no code
         yet (made before codes) gets one now, with the other roots of its project."""
         r = self.root()
         rc = r["code"]
@@ -506,7 +567,7 @@ class Note:
         return full_code(rc, self.label())
 
     def session_name(self):
-        """The chat's display name: 'feat[A1]: <job>', 'fix[A1|2]: <name>' and so on
+        """The chat's display name: 'feat[A1]: <job>', 'fix[A1.2]: <name>' and so on
         ('[A1] <job>' for an older note with no type)."""
         return chat_name(self.ttype(), self.code(), self.name)
 
@@ -540,14 +601,14 @@ def code_index(code):
 
 
 def full_code(root_code, label):
-    """'A1' + '2.1' -> 'A1|2|1' ('' when the root has no code)."""
+    """'A1' + '2.1' -> 'A1.2.1' ('' when the root has no code)."""
     if not root_code:
         return ""
-    return "|".join([root_code] + label.split(".")) if label else root_code
+    return f"{root_code}.{label}" if label else root_code
 
 
 def chat_name(ttype, code, name):
-    """'feat[A1|2]: <name>'; with no type '[A1|2] <name>'; with neither just the name."""
+    """'feat[A1.2]: <name>'; with no type '[A1.2] <name>'; with neither just the name."""
     pre, tag = TYPES.get(ttype, ""), f"[{code}]" if code else ""
     return f"{pre}{tag}: {name}" if pre else f"{tag} {name}".strip()
 
@@ -556,6 +617,146 @@ def section_title(code, name, started):
     """A feature's section in the pane and in the desktop sidebar step."""
     t = f"[{code}] {name}" if code else name
     return f"{t} · {started[:10]}" if started else t
+
+
+# ---------- model router: it suggests, the user picks ----------
+# Each note gets a suggested model and effort from its type and size ("suggested:" header).
+# A pick (`flow add --model/--effort`, `flow model`, the band or the pane) goes in "model:" and
+# "effort:" and wins. A chat flow.py opens on the note (start, relay) starts with the pick, else
+# the suggestion. Opus is always suggested at medium effort: a bigger task gets Opus instead of
+# Sonnet, never a higher Opus effort (high is the user's pick to make).
+
+MODELS = {"opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5"}
+SIZES = ("S", "M", "L")
+_BUILD = (("sonnet", "medium"), ("opus", "medium"), ("opus", "medium"))
+ROUTES = {  # type -> (S, M, L)
+    **{t: _BUILD for t in ("feature", "enhance", "improve", "fix", "refactor", "perf", "other", "")},  # BUILDING
+    **{t: (("haiku", "medium"), ("sonnet", "low"), ("sonnet", "medium")) for t in ("docs", "style", "chore")},
+    **{t: (("sonnet", "low"), ("sonnet", "medium"), ("opus", "medium")) for t in ("test", "ci", "build")},
+    "revert": (("haiku", "low"), ("sonnet", "low"), ("sonnet", "medium")),
+}
+DESIGN_ROUTE = ("opus", "medium")  # a design, architecture or audit step, of a building type
+DESIGN_WORDS = re.compile(r"\b(design|architecture|architect|audit)\b", re.I)
+BIG_WORDS = re.compile(r"\b(design|architect\w*|debug\w*|security|secure|investigat\w*|unclear|audit|"
+                       r"migrat\w*|root cause|race condition|several modules)\b", re.I)
+SMALL_WORDS = re.compile(r"\b(rename|typo|one[- ]line|a few lines|tiny|small|bump|wording|spelling|"
+                         r"comment)\b", re.I)
+
+
+DESIGN_REF = re.compile(r"\bdesign(?:\s+doc(?:ument)?s?)?\s*:?\s*(?=\S*[/\\])|"
+                        r"\b(?:the|a|its|this|per)\s+design(?:\s+doc(?:ument)?s?)?\b|\bdesign\s+doc(?:ument)?s?\b",
+                        re.I)  # 'Design: docs/x.md', 'the design doc': a design to read, not a design job
+PARTS = re.compile(r"\((\d{1,2})\)")
+DONE_WHEN = re.compile(r"\bdone when\b", re.I)
+PATHLIKE = re.compile(r"\S*[/\\]\S*|\S+\.[A-Za-z0-9]{1,5}\b")
+
+
+def plain_words(task):
+    """The Task without paths, file names and references to a written design, so
+    'Design: docs/all-in-one-design.md (read it first)' is no 'design' job."""
+    return PATHLIKE.sub(" ", DESIGN_REF.sub(" ", task or ""))
+
+
+def specified(task):
+    """A Task that names the files to work on and says when it is done: the thinking is done,
+    what is left is building it. flow add's Tasks are written this way by the parent chat."""
+    return bool(PATHLIKE.search(task or "")) and bool(DONE_WHEN.search(task or ""))
+
+
+BUILDING = ("feature", "enhance", "improve", "fix", "refactor", "perf", "other", "")
+
+
+def guess_size(task, ttype=""):
+    """S, M or L by the work the Task asks for, not by how long it is: a long Task is usually
+    a well specified one. L: words that mark hard work (debug, security, migrate ...) or 4+
+    numbered parts; S: words that mark small work; else M. A building type (feature, fix ...)
+    is never guessed S from shortness: terse is not small."""
+    words = plain_words(task)
+    n = len(words.strip())
+    if BIG_WORDS.search(words) or len(set(PARTS.findall(task or ""))) >= 4:
+        return "L"
+    if SMALL_WORDS.search(words):
+        return "S"
+    if ttype in BUILDING or not n:
+        return "M"
+    return "S" if n < 160 else "M"
+
+
+def suggest(ttype, task, size=""):
+    """(model, effort, size, why) the router suggests for a note. A building Task of size M that
+    is specified (files named, 'done when') goes to Sonnet: the planning was done by whoever
+    wrote it; a vague one stays on Opus."""
+    size = size if size in SIZES else guess_size(task, ttype)
+    label = TYPES.get(ttype, ttype) or "task"
+    if ttype in BUILDING and DESIGN_WORDS.search(plain_words(task)):
+        model, effort = DESIGN_ROUTE
+        return model, effort, size, f"{label}, design, {size}"
+    if ttype in BUILDING and size == "M" and specified(task):
+        return "sonnet", "medium", size, f"{label}, M, specified"
+    model, effort = ROUTES.get(ttype, _BUILD)[SIZES.index(size)]
+    return model, effort, size, f"{label}, {size}"
+
+
+def model_name(model):
+    """'sonnet' -> 'Sonnet 5.5'; a full id stays as it is."""
+    return MODELS.get(model, model)
+
+
+def pick_text(model, effort):
+    """'Sonnet 5.5 · medium' ('' with no model)."""
+    if not model:
+        return ""
+    return f"{model_name(model)} · {effort}" if effort else model_name(model)
+
+
+def pick_flags(meta):
+    """' --model sonnet --effort medium' for a note's pick or suggestion ('' with none)."""
+    model, effort, _ = note_pick(meta)
+    return (f" --model {sq(model)}" if model else "") + (f" --effort {sq(effort)}" if effort else "")
+
+
+def valid_model(v):
+    return v in MODELS or bool(re.match(r"^claude-[a-z0-9][a-z0-9.\-]*$", v or ""))
+
+
+def suggested_header(model, effort, why):
+    """The 'suggested:' header value (ASCII): 'sonnet/medium (docs, S)'."""
+    return f"{model}/{effort} ({why})"
+
+
+def parse_suggested(value):
+    """'sonnet/medium (docs, S)' -> ('sonnet', 'medium', 'docs, S'); ('', '', '') when empty."""
+    m = re.match(r"^\s*([^/\s]+)/(\S+)\s*(?:\((.*)\))?\s*$", value or "")
+    return (m.group(1), m.group(2), m.group(3) or "") if m else ("", "", "")
+
+
+def note_pick(meta):
+    """(model, effort, how) a chat on this note starts with: how is 'picked', 'suggested' or ''
+    (no flag: Claude Code's default model). A picked model with no effort keeps the suggested
+    effort when it is the same model, else medium."""
+    sm, se, _ = parse_suggested(meta.get("suggested", "")) if cfg()["router"] else ("", "", "")
+    model, effort = meta.get("model", ""), meta.get("effort", "")
+    if model or effort:
+        model = model or sm
+        effort = effort or (se if model == sm else "medium" if model else "")
+        return model, effort, "picked"
+    if sm:
+        return sm, se, "suggested"
+    return "", "", ""
+
+
+def pick_line(meta, path=""):
+    """One line that says what a note's chat starts with and how to change it."""
+    model, effort, how = note_pick(meta)
+    _, _, why = parse_suggested(meta.get("suggested", ""))
+    change = f" Change: flow model {sq(path)} opus|sonnet|haiku [low|medium|high]" if path else ""
+    if how == "picked":
+        sug = parse_suggested(meta.get("suggested", ""))
+        extra = f"; suggested {pick_text(sug[0], sug[1])}" if sug[0] else ""
+        return f"Model: {pick_text(model, effort)} (picked{extra}).{change}"
+    if how == "suggested":
+        return f"Suggested: {pick_text(model, effort)} ({why}).{change}"
+    return f"Model: Claude Code's default (router off, no pick).{change}"
 
 
 def ensure_codes(base):
@@ -586,20 +787,14 @@ def ensure_codes(base):
                 nxt += 1
 
 
-def new_note_text(job, folder, task="", status="pending", ttype=""):
-    meta = {"job": job, "type": ttype, "code": "", "status": status, "session": "", "handovers": "", "iterm": "",
-            "folder": folder, "started": now(), "updated": now()}
+def new_note_text(job, folder, task="", status="pending", ttype="", model="", effort="", suggested=""):
+    meta = {"job": job, "type": ttype, "code": "", "status": status, "rollup": "", "model": model,
+            "effort": effort, "suggested": suggested, "session": "", "handovers": "",
+            "iterm": "", "folder": folder, "started": now(), "updated": now()}
     head = "\n".join(f"{k}: {meta[k]}" for k in FIELDS)
-    hints = {
-        "Task": task.strip() or "<!-- What this session must do, and when it is done. -->",
-        "Gist in": "<!-- Filled in by flow.py: what the step before this one left for it. -->",
-        "Work": "<!-- Short log while working: what was done, decisions, files. -->",
-        "Result": "<!-- Required before finish: what was delivered, where it is, how to use it. -->",
-        "Gist out": "<!-- What the next step needs from this one, in a few lines. -->",
-        "Children's results": "<!-- Filled in by flow.py as each subtask finishes. -->",
-        "Handoff": "<!-- Only at the token limit: where the work stands and what to do next. -->",
-    }
-    body = f"# {job}\n\n" + "".join(f"## {s}\n{hints[s]}\n\n" for s in SECTIONS)
+    # No hint comments: every chat that reads a note pays for them (the skill explains the sections).
+    body = f"# {job}\n\n" + "".join(f"## {s}\n{task.strip() if s == 'Task' else ''}\n\n" for s in SECTIONS)
+    body = re.sub(r"\n{3,}", "\n\n", body)
     return f"---\n{head}\n---\n{body}"
 
 
@@ -1076,10 +1271,14 @@ def tab_alive(ref):
     return bool(ref)
 
 
-def claude_cmd(prompt_file, session_id="", resume="", name=""):
+def claude_cmd(prompt_file, session_id="", resume="", name="", model="", effort=""):
     flag = f"--resume {resume}" if resume else f"--session-id {session_id}"
     if name:
         flag += f" --name {sq(name)}"
+    if model:
+        flag += f" --model {sq(model)}"
+    if effort:
+        flag += f" --effort {sq(effort)}"
     return f"claude {flag} \"$(cat {sq(prompt_file)})\""
 
 
@@ -1104,6 +1303,9 @@ def start_prompt(note, why):
         "wake": "All your subtasks are done and their results are in your note under "
                 "\"Children's results\". Roll them up and finish.",
         "relay": "The previous session hit the token limit. Continue from the Handoff section.",
+        "rollup": "All your subtasks are done and their results are in your note under "
+                  "\"Children's results\". This is a fresh roll-up chat: do the joining work the "
+                  "Task needs, then write Result and Gist out and finish.",
     }
     return f"Run the session-flow skill. Your note: {note.path}\n{lines[why]}"
 
@@ -1116,8 +1318,14 @@ def save_prompt(name, prompt):
     return pf
 
 
-def open_session(note, why, parent_sid=""):
-    """Start a new session on <note>. Returns True when it was opened automatically."""
+def open_session(note, why, parent_sid="", model="", effort=""):
+    """Start a new session on <note>. Returns True when it was opened automatically.
+    With no model given, the note's pick (else its suggestion) is used: start and relay."""
+    how = ""
+    if not model and not effort:
+        model, effort, how = note_pick(note.meta)
+        if model:
+            print(f"MODEL {note.title()}: {pick_text(model, effort)} ({how})")
     prompt = start_prompt(note, why)
     folder = note.where()
     name = note.session_name()
@@ -1134,7 +1342,7 @@ def open_session(note, why, parent_sid=""):
             if code == 3:
                 how = ""  # the launcher keeps this folder out of the terminal
         else:
-            ref = open_tab(folder, claude_cmd(pf, session_id=sid, name=name), title)
+            ref = open_tab(folder, claude_cmd(pf, session_id=sid, name=name, model=model, effort=effort), title)
         if ref:
             if not DRY:
                 note.set(session=sid, iterm=ref)
@@ -1144,12 +1352,17 @@ def open_session(note, why, parent_sid=""):
         if how:
             print(f"flow: the {how} opener could not open a tab; falling back to a manual step",
                   file=sys.stderr)
-    offer({"kind": "start", "title": note.title(), "name": name, "folder": folder,
-           "prompt": prompt, "note": note.path})
+    step = {"kind": "start", "title": note.title(), "name": name, "folder": folder,
+            "prompt": prompt, "note": note.path}
+    if model:
+        step.update(model=model, effort=effort, how=how)
+    offer(step)
     one = prompt.replace("\n", " ")
+    pick = (f" --model {sq(model)}" if model else "") + (f" --effort {sq(effort)}" if effort else "")
     print("MANUAL STEP for the user: start a new Claude chat in\n"
           f"  {folder}\nand send this as the first message:\n  {one}\n"
-          f"(In a terminal: cd {sq(folder)} && claude --name {sq(name)} {sq(one)}\n"
+          + (f"(Pick {model_name(model)} · {effort or 'default'} effort in the model menu.)\n" if model else "")
+          + f"(In a terminal: cd {sq(folder)} && claude --name {sq(name)}{pick} {sq(one)}\n"
           " In the desktop app, the session-flow band above the prompt has a button for this.)")
     return False
 
@@ -1433,6 +1646,97 @@ def context_tokens(transcript):
     return 0
 
 
+def last_turn(transcript):
+    """(context tokens, time of the last model call as epoch seconds, cache TTL in seconds,
+    the last reply's text) of a chat's main thread; (0, 0, 0, "") when unknown."""
+    try:
+        size = os.path.getsize(transcript)
+        with open(transcript, "rb") as f:
+            f.seek(max(0, size - 2_000_000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return 0, 0, 0, ""
+    tokens, when, ttl, text = 0, 0.0, 0, ""
+    for line in reversed(lines):
+        if '"usage"' not in line and not (tokens and not text and '"assistant"' in line):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("isSidechain") or d.get("type") != "assistant":
+            continue
+        m = d.get("message") or {}
+        u = m.get("usage") or {}
+        if not tokens and u:
+            tokens = (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                      + u.get("cache_creation_input_tokens", 0))
+            with contextlib.suppress(Exception):
+                when = dt.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+        cc = u.get("cache_creation") or {}
+        if not ttl and (cc.get("ephemeral_1h_input_tokens") or cc.get("ephemeral_5m_input_tokens")):
+            ttl = 3600 if cc.get("ephemeral_1h_input_tokens") else 300
+        if not text:
+            parts = [b.get("text", "") for b in m.get("content") or []
+                     if isinstance(b, dict) and b.get("type") == "text"]
+            text = "\n".join(x for x in parts if x).strip()
+        if tokens and ttl and text:
+            break
+    return tokens, when, ttl or 300, text
+
+
+COLD = os.path.join(STATE, "cold")
+
+
+def cold_check(data):
+    """UserPromptSubmit: a big chat whose prompt cache has gone cold would re-write all of its
+    context for the next message. Block that message once and offer a handoff instead; the word
+    'handoff' then relays to a fresh chat with no model call. Returns hook JSON or None."""
+    lim = cfg().get("cold_handoff") or 0
+    sid = data.get("session_id", "")
+    prompt = (data.get("prompt") or "").strip()
+    if not lim or not re.fullmatch(r"[0-9a-fA-F-]{36}", sid or "") or prompt.startswith("/") \
+            or NOTE_IN_PROMPT.search(prompt):
+        return None
+    if prompt.lower() != "handoff" and cfg()["modules"].get("meter", True):
+        return None  # the band's context meter offers Hand off for a cold chat: one offer, not two
+    tokens, when, ttl, last = last_turn(data.get("transcript_path", ""))
+    if tokens < to_tokens(lim) or not when or time.time() - when < ttl:
+        return None
+    cwd = data.get("cwd") or os.getcwd()
+    note = find_note_for_session(cwd, sid)
+    if note is None or note["status"] in ("done", "waiting") or note.open_children():
+        return None
+    marker = os.path.join(COLD, sid)
+    stamp = str(int(when))
+    k, idle = f"{tokens // 1000}K", int((time.time() - when) // 60)
+    if prompt.lower() == "handoff":
+        quote = "\n".join("> " + x for x in last[:1500].splitlines())
+        handoff = (f"Cold handoff by flow.py at {now()}: the previous chat ({k}) had been idle "
+                   f"{idle} min, so its cache was cold and it was not re-read. Continue from Work "
+                   "and Result above; the user sends the next message here."
+                   + (f" The previous chat's last reply:\n{quote}" if quote else ""))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), notes_lock(note.path):
+            n = Note(note.path)
+            n.append("Handoff", handoff)
+            n.save()
+            relay_note(n, me=sid)
+        return {"decision": "block",
+                "reason": "session-flow: handed off to a fresh chat that continues this note. "
+                          "Send your message there.\n" + buf.getvalue().strip()}
+    with contextlib.suppress(OSError):
+        if open(marker).read().strip() == stamp:
+            return None  # warned once for this cold spell: the user sent it again on purpose
+    os.makedirs(COLD, exist_ok=True)
+    write_atomic(marker, stamp)
+    return {"decision": "block",
+            "reason": f"session-flow: this chat is at {k} and its prompt cache went cold "
+                      f"{idle} min ago, so this message would re-write all {k} into the cache. "
+                      "Send it again to go on here anyway, or send just: handoff  (a fresh chat "
+                      "takes over this note, with no model call; then send your message there)."}
+
+
 def hook_stop():
     try:
         data = json.load(sys.stdin)
@@ -1475,13 +1779,22 @@ NOTE_IN_PROMPT = re.compile(r"Run the session-flow skill\. Your note: (\S+NOTE\.
 
 def hook_title():
     """SessionStart / UserPromptSubmit hook: name a chat that owns a note 'feat[A1]: <job>' (or
-    fix[A1|2]:, docs[B1]: ...). On UserPromptSubmit only when the prompt names the note, or once per chat, so a
+    fix[A1.2]:, docs[B1]: ...). On UserPromptSubmit only when the prompt names the note, or once per chat, so a
     name the user gives the chat later is kept."""
     try:
         data = json.load(sys.stdin)
     except Exception:
         return
     event = data.get("hook_event_name") or "SessionStart"
+    if event == "UserPromptSubmit":
+        block = None
+        try:
+            block = cold_check(data)
+        except (Exception, SystemExit) as e:
+            log(f"cold-check error: {e!r}")
+        if block:
+            print(json.dumps(block))
+            return
     sid = data.get("session_id", "")
     cwd = data.get("cwd") or os.getcwd()
     note, named = None, False
@@ -1530,14 +1843,32 @@ def opt(args, name):
     return ""
 
 
+def model_opts(args, ttype, task):
+    """--size, --model and --effort of new/add -> header fields {model, effort, suggested}."""
+    size, model, effort = opt(args, "--size").upper(), opt(args, "--model").lower(), opt(args, "--effort").lower()
+    if size and size not in SIZES:
+        die("--size must be S, M or L", 2)
+    if model and not valid_model(model):
+        die("--model must be opus, sonnet, haiku or a full model id (claude-...)", 2)
+    if effort and effort not in EFFORTS:
+        die(f"--effort must be one of {', '.join(EFFORTS)}", 2)
+    sug = ""
+    if cfg()["router"]:
+        m, e, _, why = suggest(ttype, task, size)
+        sug = suggested_header(m, e, why)
+    return {"model": model, "effort": effort, "suggested": sug}
+
+
 def cmd_new(args):
     if len(args) < 2:
-        die(f"usage: new <project-root> <job name> --type {TYPE_LIST} [--task TEXT]", 2)
+        die(f"usage: new <project-root> <job name> --type {TYPE_LIST} [--task TEXT] "
+            "[--size S|M|L] [--model M] [--effort E]", 2)
     folder, job = os.path.abspath(args[0]), args[1]
     task = opt(args, "--task")
     ttype = task_type(opt(args, "--type"))
     if not ttype:
         die(f"new needs --type: one of {', '.join(TYPES)} (ask the user which one it is)", 2)
+    mo = model_opts(args, ttype, task)
     if not os.path.isdir(folder):
         die(f"no such folder: {folder}", 2)
     nr = cfg()["note_root"]
@@ -1553,11 +1884,14 @@ def cmd_new(args):
             i += 1
         os.makedirs(d)
         p = os.path.join(d, "NOTE.md")
-        write_atomic(p, new_note_text(job, folder, task, status="working", ttype=ttype))
+        write_atomic(p, new_note_text(job, folder, task, status="working", ttype=ttype, **mo))
         ensure_codes(base)
         claim(Note(p))
         write_index(project)
     print(p)
+    # stderr, so `p=$(flow new ...)` still gets only the path. This chat keeps its own model;
+    # the pick is for chats flow.py opens on this note (a relay).
+    print(pick_line(mo, p) + " (This chat keeps its model; a relay starts with this.)", file=sys.stderr)
 
 
 def claim(n):
@@ -1633,11 +1967,20 @@ def cmd_claim(args):
         oc = n.open_children()
         if oc:
             print(f"Waiting on subtasks: {', '.join((c.label() + ' ' + c.name) for c in oc)}")
+    # What the chat needs from its note, so it doesn't have to read the whole file.
+    parts = [("Task", n.section("Task")), ("Gist in", n.section("Gist in")),
+             ("Handoff", n.section("Handoff"))]
+    if n.children():
+        parts.append(("Children's results", n.section("Children's results")))
+    for name, text in parts:
+        if text:
+            print(f"\n## {name}\n{text}")
 
 
 def cmd_add(args):
     if len(args) < 2:
-        die(f"usage: add <note> <subtask name> [--type {TYPE_LIST}] [--task TEXT]", 2)
+        die(f"usage: add <note> <subtask name> [--type {TYPE_LIST}] [--task TEXT] "
+            "[--size S|M|L] [--model M] [--effort E]", 2)
     task = opt(args, "--task")
     raw = opt(args, "--type")
     ttype = task_type(raw)
@@ -1653,23 +1996,77 @@ def cmd_add(args):
                 "(add --type fix, --type improve, --type docs ...)", 1)
         # No --type: a subtask is part of its job, so it takes the root's type
         # (a feature's subtasks are 'feat:'). Older roots with no type give no prefix.
+        lab = n.label()
+        if lab and len(lab.split(".")) >= MAX_DEPTH:
+            die(f"{n.code() or lab} is already at the deepest level ({MAX_DEPTH} below the job: 1, 1.1, 1.1.1). "
+                "No subtask goes below it: do this work inside that note's chat as to-do items "
+                "(or, if it is a fix to finished work, add it on the parent note).", 1)
         ttype = ttype or n.root().ttype()
+        mo = model_opts(args, ttype, task)
         nums = [int(os.path.basename(c.dir).split("-", 1)[0]) for c in n.children()]
         num = (max(nums) + 1) if nums else 1
         d = os.path.join(n.dir, f"{num}-{slug(name)}")
         os.makedirs(d)
         p = os.path.join(d, "NOTE.md")
-        write_atomic(p, new_note_text(name, n.where(), task, ttype=ttype))
+        write_atomic(p, new_note_text(name, n.where(), task, ttype=ttype, **mo))
         n.set()
         n.save()
     print(p)
+    print(pick_line(mo, p), file=sys.stderr)  # stderr: `c=$(flow add ...)` gets only the path
+
+
+def cmd_model(args):
+    """Show or change the model and effort a note's next chat starts with."""
+    usage = ("usage: model <note> [opus|sonnet|haiku|claude-...] [low|medium|high|xhigh|max] "
+             "| model <note> suggested | model <note> --json")
+    if not args:
+        die(usage, 2)
+    as_json = "--json" in args
+    words = [a.lower() for a in args[1:] if a != "--json"]
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        if words:
+            if n["status"] == "done":
+                die("this note is done: no chat will open on it", 1)
+            if words in (["suggested"], ["--clear"], ["clear"]):
+                n.set(model="", effort="")
+            else:
+                model = next((w for w in words if valid_model(w)), "")
+                effort = next((w for w in words if w in EFFORTS), "")
+                bad = [w for w in words if w not in (model, effort)]
+                if bad or not (model or effort):
+                    die(f"not a model or effort: {' '.join(bad) or '(none)'}\n{usage}", 2)
+                if model:
+                    n.set(model=model)
+                if effort:
+                    n.set(effort=effort)
+                elif model and model != n["model"]:
+                    n.set(effort="")  # a new model alone: its own suggested or medium effort
+            n.save()
+            log(f"model {n.title()}: {n['model'] or '-'} {n['effort'] or '-'}")
+    model, effort, how = note_pick(n.meta)
+    if as_json:
+        sm, se, why = parse_suggested(n["suggested"])
+        print(json.dumps({"model": model, "effort": effort, "how": how, "text": pick_text(model, effort),
+                          "suggested": {"model": sm, "effort": se, "why": why,
+                                        "text": pick_text(sm, se)}}))
+        return
+    print(f"{n.title()}: {pick_line(n.meta)}")
+    if words and n["status"] in ("working", "waiting") and n["session"]:
+        print("Its chat is already open and keeps its model; the next chat on this note "
+              "(a relay or a roll-up of its own) starts with this.")
 
 
 def cmd_split(args):
     if not args:
-        die("usage: split <note>", 2)
+        die("usage: split <note> [--rollup auto|model]", 2)
+    rollup = opt(args, "--rollup")
+    if rollup and rollup not in ROLLUPS:
+        die("--rollup must be auto (flow.py rolls up, the default) or model (a fresh roll-up chat)", 2)
     with notes_lock(args[0]):
         n = Note(args[0])
+        if rollup:
+            n.set(rollup=rollup)
         nxt = next((c for c in n.children() if c["status"] != "done"), None)
         if not nxt:
             die("no open subtasks: add one first with: flow.py add <note> <name>", 1)
@@ -1685,8 +2082,83 @@ def cmd_split(args):
         print(f"STARTED: {nxt.title()} runs on {n.title()}, which stays done (it is not "
               "woken; the result rolls up into its note).")
         return
-    print(f"WAITING: {n.title()} now waits for its subtasks. "
-          "Stop here and wait; you will be woken when they are done.")
+    how = ("a fresh roll-up chat joins them" if n["rollup"] == "model"
+           else "flow.py rolls them up into this note by itself")
+    print(f"WAITING: {n.title()} now waits for its subtasks; when they are done, {how}. "
+          "This chat is not woken: stop here. A later follow-up typed here becomes a new subtask "
+          "(flow add + flow split).")
+
+
+def first_line(text):
+    for line in text.splitlines():
+        line = line.strip().lstrip("-*# ").strip()
+        if line:
+            return line[:200]
+    return ""
+
+
+def auto_result(n):
+    """The Result flow.py writes for a parent it rolls up by itself: one line per subtask;
+    the full texts are already under Children's results."""
+    lines = [f"- {c.label()} {c.name}: {first_line(c.section('Result')) or '(no result)'}"
+             for c in n.children()]
+    return ("Rolled up by flow.py from its subtasks (each one's full Result is under "
+            "Children's results):\n" + "\n".join(lines))
+
+
+def finish_note(n):
+    """Mark <n> done (checks done by the caller), roll its Result up into the parent, then go
+    on: start the next subtask, roll the parent up (by flow.py, or in a fresh roll-up chat when
+    its rollup is "model"), or report the job complete. Never wakes a parent's old chat."""
+    n.set(status="done")
+    n.save()
+    p = n.parent()
+    if p is None:
+        write_index(n.project())
+        print(f"JOB COMPLETE: {n.name}. The whole job is in {n.path}")
+        return
+    lab = n.label()
+    p.append("Children's results", f"### {lab} {n.name}\n{n.section('Result')}")
+    p.set()
+    p.save()
+    nxt = next((c for c in p.children() if c["status"] != "done"), None)
+    write_index(n.project())
+    if nxt:
+        gist = n.section("Gist out")
+        if gist:
+            nxt.append("Gist in", f"From {lab} {n.name}:\n{gist}")
+            nxt.save()
+        open_session(nxt, "start", p["session"])
+    elif p["status"] == "done":
+        # A fix or improvement on a finished note: it stays done, its chat is not woken.
+        print(f"ROLLED UP into {p.title()}, which stays done (not woken).")
+    elif p["rollup"] == "model":
+        # Joining work needs a model: a fresh, small chat on the parent's note, not the
+        # parent's old (big, often cold) chat.
+        old = p["session"]
+        if old:
+            prev = [x for x in p["handovers"].split(",") if x.strip()]
+            if old not in prev:
+                p.set(handovers=",".join(prev + [old]))
+        p.set(status="working")
+        p.save()
+        c = cfg()
+        print(f"ROLL-UP CHAT for {p.title()} ({c['rollup_model']} · {c['rollup_effort']}):")
+        gp = p.parent()
+        open_session(p, "rollup", gp["session"] if gp else old,
+                     model=c["rollup_model"], effort=c["rollup_effort"])
+        write_index(p.project())
+    else:
+        # Default: flow.py rolls the parent up itself, with no model call.
+        if not p.section("Result"):
+            p.append("Result", auto_result(p))
+        if not p.section("Gist out"):
+            gist = n.section("Gist out")
+            if gist:
+                p.append("Gist out", gist)
+        p.save()
+        print(f"ROLLED UP {p.title()} by flow.py (no chat woken)")
+        finish_note(p)
 
 
 def cmd_finish(args):
@@ -1703,33 +2175,31 @@ def cmd_finish(args):
                 + ", ".join(f"{c.label()} {c.name} ({c['status']})" for c in oc), 1)
         if not n.section("Result"):
             die("refused: write the Result section of the note first", 1)
-        n.set(status="done")
-        n.save()
         me = n["session"]
-        p = n.parent()
-        if p is None:
-            write_index(n.project())
-            print(f"JOB COMPLETE: {n.name}. The whole job is in {n.path}")
-        else:
-            lab = n.label()
-            p.append("Children's results", f"### {lab} {n.name}\n{n.section('Result')}")
-            p.set()
-            p.save()
-            nxt = next((c for c in p.children() if c["status"] != "done"), None)
-            write_index(n.project())
-            if nxt:
-                gist = n.section("Gist out")
-                if gist:
-                    nxt.append("Gist in", f"From {lab} {n.name}:\n{gist}")
-                    nxt.save()
-                open_session(nxt, "start", p["session"])
-            elif p["status"] == "done":
-                # A fix or improvement on a finished note: it stays done, its chat is not woken.
-                print(f"ROLLED UP into {p.title()}, which stays done (not woken).")
-            else:
-                wake(p)
+        finish_note(n)
     if not no_retire and me and me == os.environ.get("CLAUDE_CODE_SESSION_ID"):
         print(keep_step())
+
+
+REPLACED = ("Result", "Gist out")  # flow write replaces these; every other section is added to
+
+
+def cmd_write(args):
+    """Write a section of a note without the chat reading the whole note first."""
+    if len(args) < 2:
+        die("usage: write <note> <section> [text]   (no text: read it from stdin)", 2)
+    name = args[1]
+    if name not in SECTIONS or name in ("Gist in", "Children's results"):
+        die("section must be one of: Task, Work, Result, Gist out, Handoff", 2)
+    text = " ".join(args[2:]) if len(args) > 2 and args[2] != "-" else sys.stdin.read()
+    if not text.strip():
+        die("nothing to write", 2)
+    with notes_lock(args[0]):
+        n = Note(args[0])
+        (n.replace if name in REPLACED else n.append)(name, text)
+        n.set()
+        n.save()
+    print(f"WROTE {name} of {n.title()}")
 
 
 RELAY_MARK = "<!-- relayed from"
@@ -1750,31 +2220,96 @@ def cmd_relay(args):
         die("usage: relay <note>", 2)
     no_retire = "--no-retire" in args
     with notes_lock(args[0]):
-        n = Note(args[0])
-        if n["status"] == "done":
-            die("this note is done: nothing to relay", 1)
-        if n.open_children():
-            die("refused: this session has open subtasks (live branches); it stays", 1)
-        if not n.section("Handoff"):
-            die("refused: write the Handoff section of the note first", 1)
-        if not fresh_handoff(n):
-            die("refused: the Handoff is still the previous session's; add this session's own "
-                "Handoff (where the work stands now, the next step) below it, then relay again", 1)
-        old, old_tab = n["session"], n["iterm"]
-        kw = {"status": "working"}
-        if old:
-            prev = [x for x in n["handovers"].split(",") if x.strip()]
-            if old not in prev:
-                kw["handovers"] = ",".join(prev + [old])
-        n.set(**kw)
-        n.append("Handoff", f"{RELAY_MARK} {old or '?'} at {now()} -->")
+        relay_note(Note(args[0]), me="" if no_retire else os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+
+
+def find_transcript(sid):
+    """The chat's transcript: <config dir>/projects/*/<sid>.jsonl, or ''."""
+    if os.environ.get("FLOW_TRANSCRIPT"):  # tests
+        return os.environ["FLOW_TRANSCRIPT"]
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", sid or ""):
+        return ""
+    hits = glob.glob(os.path.join(CONFIG, "projects", "*", f"{sid}.jsonl"))
+    return hits[0] if hits else ""
+
+
+def cmd_meter(args):
+    """JSON for the band's context meter: tokens, last model call (epoch ms), cache TTL (s),
+    the hand-off limit and the cold-chat size (tokens), and whether the chat owns a note."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    cwd = opt(args, "--cwd") or os.getcwd()
+    tokens, when, ttl, _ = last_turn(find_transcript(sid))
+    note = find_note_for_session(cwd, sid)
+    print(json.dumps({"tokens": tokens, "when": int(when * 1000), "ttl": ttl, "limit": limit(cwd),
+                      "cold": to_tokens(cfg().get("cold_handoff") or 0),
+                      "note": bool(note), "closed": bool(note and (note["status"] == "done" or note.open_children()))}))
+
+
+def cmd_log(args):
+    """Append a line to flow.log (the band's keep-warm pings use it)."""
+    log(" ".join(args)[:300])
+
+
+def cmd_handoff(args):
+    """Hand this chat off now, with no model call: the same path as the token-limit relay.
+    Writes a Handoff section into the chat's note (a chat with no note gets one first), then
+    relays. The Stop hook's model-written Handoff and `relay` are unchanged."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    cwd = opt(args, "--cwd") or os.getcwd()
+    if not sid:
+        die("handoff: no CLAUDE_CODE_SESSION_ID (run it from the chat's band or /handoff)", 2)
+    note = find_note_for_session(cwd, sid)
+    if note is None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            cmd_new([project_root(cwd), f"Chat {sid[:8]}", "--type", "other", "--task",
+                     "A chat that was handed off without a job; continue its work from the Handoff."])
+        note = find_note_for_session(cwd, sid)
+        if note is None:
+            die("handoff: could not create a note for this chat", 1)
+    if note["status"] == "done" or note.open_children():
+        die("handoff refused: this note is done or has open subtasks (live branches); the chat stays", 1)
+    tokens, when, ttl, last = last_turn(find_transcript(sid))
+    why = (f"idle {int((time.time() - when) // 60)} min, its cache cold" if when and time.time() - when >= ttl
+           else "handed off by the user")
+    quote = "\n".join("> " + x for x in last[:1500].splitlines())
+    handoff = (f"Handoff by flow.py at {now()} (no model call): the previous chat ({tokens // 1000}K, {why}) "
+               "is retired. Continue from Work and Result above; the user sends the next message here."
+               + (f" The previous chat's last reply:\n{quote}" if quote else ""))
+    log(f"handoff {sid[:8]} {tokens // 1000}K ({why})")
+    with notes_lock(note.path):
+        n = Note(note.path)
+        n.append("Handoff", handoff)
         n.save()
-        if old:
-            log(f"relay {n.title()}: handed over from {old}")
-        p = n.parent()
-        open_session(n, "relay", p["session"] if p else old)
-        write_index(n.project())
-    if not no_retire and old and old == os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        relay_note(n, me=sid)
+
+
+def relay_note(n, me=""):
+    """Hand <n> over to a fresh session; retire the old chat when it is <me> (this chat)."""
+    if n["status"] == "done":
+        die("this note is done: nothing to relay", 1)
+    if n.open_children():
+        die("refused: this session has open subtasks (live branches); it stays", 1)
+    if not n.section("Handoff"):
+        die("refused: write the Handoff section of the note first", 1)
+    if not fresh_handoff(n):
+        die("refused: the Handoff is still the previous session's; add this session's own "
+            "Handoff (where the work stands now, the next step) below it, then relay again", 1)
+    old, old_tab = n["session"], n["iterm"]
+    kw = {"status": "working"}
+    if old:
+        prev = [x for x in n["handovers"].split(",") if x.strip()]
+        if old not in prev:
+            kw["handovers"] = ",".join(prev + [old])
+    n.set(**kw)
+    n.append("Handoff", f"{RELAY_MARK} {old or '?'} at {now()} -->")
+    n.save()
+    if old:
+        log(f"relay {n.title()}: handed over from {old}")
+    p = n.parent()
+    open_session(n, "relay", p["session"] if p else old)
+    write_index(n.project())
+    if old and old == me:
         retire(old, old_tab, auto_exit=True)
 
 
@@ -1857,11 +2392,15 @@ def cmd_start(args):
                 print(out.getvalue(), end="")
                 return
         prompt = start_prompt(n, "start")
-    print("STEP " + json.dumps({"title": n.title(), "name": n.session_name(), "folder": folder,
-                                "prompt": prompt}))
+    model, effort, how = note_pick(n.meta)
+    step = {"title": n.title(), "name": n.session_name(), "folder": folder, "prompt": prompt}
+    if model:
+        step.update(model=model, effort=effort, how=how)
+    print("STEP " + json.dumps(step))
     one = prompt.replace("\n", " ")
     print(f"MANUAL STEP for the user: start a new Claude chat in {folder} and send: {one}\n"
-          f"(In a terminal: cd {sq(folder)} && claude --name {sq(n.session_name())} {sq(one)})")
+          + (f"(Pick {pick_text(model, effort)} in the model menu.)\n" if model else "")
+          + f"(In a terminal: cd {sq(folder)} && claude --name {sq(n.session_name())}{pick_flags(n.meta)} {sq(one)})")
     sys.exit(3)
 
 
@@ -1965,7 +2504,7 @@ def cmd_open_step(args):
         if mode(folder) != "terminal":
             cmd = (f"cd {sq(folder)} && claude --resume {n['session']} {sq(one)}"
                    if kind == "wake" and n["session"]
-                   else f"cd {sq(folder)} && claude --name {sq(n.session_name())} {sq(one)}")
+                   else f"cd {sq(folder)} && claude --name {sq(n.session_name())}{pick_flags(n.meta)} {sq(one)}")
             print(f"MANUAL STEP for the user: run this in a terminal:\n  {cmd}")
             sys.exit(3)
         if kind == "start":
@@ -2060,6 +2599,8 @@ USERCONFIG = {
     "auto_retire": "auto_retire",
     "trash_days": "trash_days",
     "token_limit": "token_limit",
+    "cold_handoff": "cold_handoff",
+    "router": "router",
 }
 APPLIED = os.path.join(STATE, "userconfig-applied.json")
 
@@ -2074,7 +2615,7 @@ def userconfig_values(raw):
         if field == "protected_folders":
             items = v if isinstance(v, list) else re.split(r"[,;\n]", str(v or ""))
             v = [x.strip() for x in items if isinstance(x, str) and x.strip()]
-        elif field in ("trash_days", "token_limit") and isinstance(v, float) and v.is_integer():
+        elif field in ("trash_days", "token_limit", "cold_handoff") and isinstance(v, float) and v.is_integer():
             v = int(v)
         out[key] = v
     return out
@@ -2164,6 +2705,141 @@ def stop_hooks():
     return found
 
 
+def first_context(transcript):
+    """Context size of a chat's first model request: the fixed cost of opening a chat."""
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"usage"' not in line:
+                    continue
+                with contextlib.suppress(ValueError):
+                    d = json.loads(line)
+                    u = (d.get("message") or {}).get("usage")
+                    if u and not d.get("isSidechain"):
+                        return (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                                + u.get("cache_creation_input_tokens", 0))
+    except OSError:
+        pass
+    return 0
+
+
+def listing_chars(path):
+    """Characters of a skill's, agent's or command's name and description: what every chat
+    carries in its skill and agent lists."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read(6000)
+    except OSError:
+        return 0
+    m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
+    if not m:
+        return 0
+    d = re.search(r"^description:(.*?)(?=^[A-Za-z_-]+:|\Z)", m.group(1), re.S | re.M)
+    return len(os.path.basename(os.path.dirname(path))) + (len(d.group(1).strip()) if d else 0)
+
+
+def plugin_weights():
+    """[(estimated tokens, plugin, summary)] for every enabled plugin, biggest first."""
+    import glob
+    enabled = {}
+    for name in ("settings.json", "settings.local.json"):
+        with contextlib.suppress(Exception):
+            with open(os.path.join(CONFIG, name)) as f:
+                enabled.update(json.load(f).get("enabledPlugins") or {})
+    with contextlib.suppress(Exception):
+        with open(os.path.join(os.getcwd(), ".claude", "settings.json")) as f:
+            enabled.update(json.load(f).get("enabledPlugins") or {})
+    try:
+        with open(os.path.join(CONFIG, "plugins", "installed_plugins.json")) as f:
+            installed = json.load(f).get("plugins") or {}
+    except Exception:
+        installed = {}
+    out = []
+    for key, on in enabled.items():
+        if not on or key not in installed:
+            continue
+        e = installed[key]
+        path = ((e[0] if isinstance(e, list) and e else e) or {}).get("installPath", "")
+        if not os.path.isdir(path):
+            continue
+        manifest = {}
+        with contextlib.suppress(Exception):
+            with open(os.path.join(path, ".claude-plugin", "plugin.json")) as f:
+                manifest = json.load(f)
+
+        def files(field, default, pattern):
+            dirs = manifest.get(field) or [default]
+            dirs = [dirs] if isinstance(dirs, str) else dirs
+            found = set()
+            for d in dirs:
+                if not isinstance(d, str):
+                    continue
+                full = os.path.join(path, d)
+                found.update([full] if os.path.isfile(full) else glob.glob(os.path.join(full, pattern)))
+            return sorted(found)
+        skills = files("skills", "skills", os.path.join("*", "SKILL.md"))
+        agents = files("agents", "agents", "*.md")
+        cmds = files("commands", "commands", "*.md")
+        chars = sum(listing_chars(x) for x in skills + agents + cmds)
+        mcp = os.path.isfile(os.path.join(path, ".mcp.json")) or bool(manifest.get("mcpServers"))
+        bits = [f"{len(skills)} skills"] if skills else []
+        bits += [f"{len(agents)} agents"] if agents else []
+        bits += [f"{len(cmds)} commands"] if cmds else []
+        bits += ["MCP servers (their tools add more)"] if mcp else []
+        out.append((chars // 4, key.split("@")[0], ", ".join(bits) or "hooks only"))
+    return sorted(out, reverse=True)
+
+
+def context_report(cwd):
+    """What opening a chat here costs, and which plugins add the most to it."""
+    import glob
+    key = os.path.abspath(cwd).replace("/", "-").replace(".", "-")
+    chats = sorted(glob.glob(os.path.join(CONFIG, "projects", key, "*.jsonl")), key=os.path.getmtime)
+    first = 0
+    for t in reversed(chats[-5:]):
+        first = first_context(t)
+        if first:
+            break
+    if first:
+        print(f"info  opening context of a chat here: {first // 1000}K (paid again by every new "
+              "chat, and re-read on every request)")
+    weights = plugin_weights()
+    for est, name, what in [w for w in weights if w[0] >= 100][:6]:
+        print(f"info    plugin {name}: ~{est / 1000:.1f}K of skill/agent lists; {what}")
+    if first > 30_000 and weights:
+        print("info  to open chats cheaper, turn off plugins this project does not use: /plugin, "
+              'or "enabledPlugins": {"<name>@<marketplace>": false} in <project>/.claude/settings.json')
+
+
+# The benAI mods whose features session-flow now has (design doc 3d). With both on, two
+# progress bars, two handoff offers and two panes show.
+BENAI_MARKET = "benai-mods"
+BENAI_PORTED = {"helper-desk": "progress bar and Helpers", "chat-inventory": "This chat tab",
+                "handoff": "context meter and Hand off", "cache-clock": "context meter",
+                "brain-dump": "Shape offer", "reflect": "Reflect offer",
+                "replay-theater": "Replay tab", "mods": "Settings tab"}
+
+
+def benai_installed():
+    """benAI mods that are installed and not turned off: [name, ...], from Claude Code's
+    plugins/installed_plugins.json and the enabledPlugins in settings.json."""
+    names = set()
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        with open(os.path.join(CONFIG, "plugins", "installed_plugins.json")) as f:
+            names |= {k for k in (json.load(f).get("plugins") or {})}
+    enabled = {}
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        with open(os.path.join(CONFIG, "settings.json")) as f:
+            enabled = json.load(f).get("enabledPlugins") or {}
+    names |= {k for k, v in enabled.items() if v}
+    out = []
+    for key in sorted(names):
+        name, _, market = key.partition("@")
+        if market == BENAI_MARKET and enabled.get(key) is not False:
+            out.append(name)
+    return out
+
+
 def cmd_doctor(args):
     problems = 0
     warns = 0
@@ -2222,6 +2898,14 @@ def cmd_doctor(args):
              "keep one (the plugin's, or one settings.json entry)")
     else:
         ok(f"Stop hook: {hooks[0]}")
+    benai = benai_installed()
+    overlap = [n for n in benai if n in BENAI_PORTED]
+    if overlap:
+        warn("benAI mods still installed, which session-flow now covers (two bars, offers or panes "
+             "would show): " + ", ".join(f"{n} ({BENAI_PORTED[n]})" for n in overlap),
+             "uninstall them with /plugin, or: " + "; ".join(f"claude plugin uninstall {n}@{BENAI_MARKET}" for n in overlap))
+    elif benai:
+        ok(f"benAI mods: only {', '.join(benai)} (not covered by session-flow)")
     o = opener()
     if o == "iterm":
         if not IS_MAC:
@@ -2275,6 +2959,8 @@ def cmd_doctor(args):
               + (": there, flow.py shows manual steps and the band turns them into buttons" if app else ""))
     print(f"info  this chat: entrypoint {os.environ.get('CLAUDE_CODE_ENTRYPOINT') or 'none'}, "
           f"mode {mode(cwd)}, tab {current_tab() or 'unknown'}")
+    with contextlib.suppress(Exception):
+        context_report(cwd)
     if IS_WIN:
         warn("native Windows is untested: new sessions are printed as manual steps")
     print(f"\n{problems} problem(s), {warns} warning(s)")
@@ -2333,6 +3019,8 @@ def tree_node(d, label, trash, parent_type="", root_code=""):
                          if e.is_dir() and re.match(r"^\d+-", e.name))
     except OSError:
         entries = []
+    if label and len(label.split(".")) >= MAX_DEPTH:
+        entries = []  # the pane and the tree draw at most MAX_DEPTH levels below a job
     for num, sub in entries:
         k = tree_node(os.path.join(d, sub), f"{label}.{num}" if label else str(num), trash, ttype, root_code)
         if k:
@@ -2366,6 +3054,9 @@ def tree_node(d, label, trash, parent_type="", root_code=""):
         "type": ttype, "started": (meta.get("started", "") or "")[:10],
         "note": os.path.join(d, "NOTE.md"), "folder": meta.get("folder", ""),
         "status": status, "verdict": verdict,
+        "model": dict(zip(("model", "effort", "how"), note_pick(meta)),
+                      suggested=pick_text(*parse_suggested(meta.get("suggested", ""))[:2]),
+                      why=parse_suggested(meta.get("suggested", ""))[2]),
         "waitingOn": sum(1 for k in kids if k["status"] != "done"),
         "sessions": sessions,
         "done": (status == "done") + sum(k["done"] for k in kids),
@@ -2491,7 +3182,7 @@ def cmd_tree(args):
 
 COMMANDS = {
     "new": cmd_new, "claim": cmd_claim, "add": cmd_add, "split": cmd_split,
-    "finish": cmd_finish, "relay": cmd_relay, "retire": cmd_retire, "goto": cmd_goto,
+    "finish": cmd_finish, "model": cmd_model, "relay": cmd_relay, "meter": cmd_meter, "log": cmd_log, "handoff": cmd_handoff, "write": cmd_write, "retire": cmd_retire, "goto": cmd_goto,
     "open-step": cmd_open_step, "start": cmd_start,
     "status": cmd_status, "tree": cmd_tree,
     "hide": cmd_hide, "unhide": lambda a: cmd_hide(a, hide=False), "config": cmd_config,

@@ -16,7 +16,7 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         replaced; Task, Work and Handoff are added to.
   flow.py add <note> <subtask name> [--type <type>] [--task TEXT]
         Add the next subtask (a child note, status pending) under <note>. Prints its path.
-        With no --type it takes the root's type (a feature's subtasks are "feat[A1|1]:").
+        With no --type it takes the root's type (a feature's subtasks are "feat[A1.1]:").
         A done note takes any type but feature (a fix, an improvement ...); it stays done.
         --size S|M|L, --model opus|sonnet|haiku|<id> and --effort low..max: see `model`.
   flow.py model <note> [<model>] [<effort>] | model <note> suggested | model <note> --json
@@ -74,7 +74,7 @@ Every "what runs next" decision is made here, never by Claude, so the order is a
         Stop hook: at the token limit, makes the session hand off (once).
   flow.py hook-title
         SessionStart / UserPromptSubmit hook: names a chat that owns a note "feat[A1]: <job>",
-        "fix[A1|2]: <name>" and so on (hookSpecificOutput.sessionTitle). On UserPromptSubmit it
+        "fix[A1.2]: <name>" and so on (hookSpecificOutput.sessionTitle). On UserPromptSubmit it
         also blocks, once, a prompt to a big chat whose cache went cold (cold_handoff), and
         relays with no model call when the user then sends "handoff".
   flow.py tokens <transcript.jsonl>
@@ -136,8 +136,13 @@ TYPE_ALIASES = {"feat": "feature", "improvement": "improve", "enhancement": "enh
                 "performance": "perf", "doc": "docs", "documentation": "docs", "tests": "test"}
 TYPE_LIST = "|".join(TYPES)
 # Task codes: each job root in a project gets one (A1..A9, B1..B9, ..., Z9, AA1, ...) in start
-# order, kept once given ("code:" header). A subtask's code adds its position: A1|2|1.
+# order, kept once given ("code:" header). A subtask's code adds its position: A1.2.1.
+# Codes are worked out from the root code and the folder position, never stored per subtask,
+# so notes from before 1.17.0 (when codes used bars, A1.2.1) show with dots too.
 CODE_RE = re.compile(r"^[A-Z]+[1-9]$")
+# Subtasks nest at most this deep below a job: 1, 1.1, 1.1.1. Deeper work is done inside that
+# chat as to-do items.
+MAX_DEPTH = 3
 SECTIONS = ["Task", "Gist in", "Work", "Result", "Gist out", "Children's results", "Handoff"]
 OPENERS = ("auto", "iterm", "terminal", "tmux", "print")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -547,7 +552,7 @@ class Note:
         return ""
 
     def code(self):
-        """Its task code: 'A1' for a job's root, 'A1|2|1' for subtask 2.1. A root with no code
+        """Its task code: 'A1' for a job's root, 'A1.2.1' for subtask 2.1. A root with no code
         yet (made before codes) gets one now, with the other roots of its project."""
         r = self.root()
         rc = r["code"]
@@ -562,7 +567,7 @@ class Note:
         return full_code(rc, self.label())
 
     def session_name(self):
-        """The chat's display name: 'feat[A1]: <job>', 'fix[A1|2]: <name>' and so on
+        """The chat's display name: 'feat[A1]: <job>', 'fix[A1.2]: <name>' and so on
         ('[A1] <job>' for an older note with no type)."""
         return chat_name(self.ttype(), self.code(), self.name)
 
@@ -596,14 +601,14 @@ def code_index(code):
 
 
 def full_code(root_code, label):
-    """'A1' + '2.1' -> 'A1|2|1' ('' when the root has no code)."""
+    """'A1' + '2.1' -> 'A1.2.1' ('' when the root has no code)."""
     if not root_code:
         return ""
-    return "|".join([root_code] + label.split(".")) if label else root_code
+    return f"{root_code}.{label}" if label else root_code
 
 
 def chat_name(ttype, code, name):
-    """'feat[A1|2]: <name>'; with no type '[A1|2] <name>'; with neither just the name."""
+    """'feat[A1.2]: <name>'; with no type '[A1.2] <name>'; with neither just the name."""
     pre, tag = TYPES.get(ttype, ""), f"[{code}]" if code else ""
     return f"{pre}{tag}: {name}" if pre else f"{tag} {name}".strip()
 
@@ -1774,7 +1779,7 @@ NOTE_IN_PROMPT = re.compile(r"Run the session-flow skill\. Your note: (\S+NOTE\.
 
 def hook_title():
     """SessionStart / UserPromptSubmit hook: name a chat that owns a note 'feat[A1]: <job>' (or
-    fix[A1|2]:, docs[B1]: ...). On UserPromptSubmit only when the prompt names the note, or once per chat, so a
+    fix[A1.2]:, docs[B1]: ...). On UserPromptSubmit only when the prompt names the note, or once per chat, so a
     name the user gives the chat later is kept."""
     try:
         data = json.load(sys.stdin)
@@ -1991,6 +1996,11 @@ def cmd_add(args):
                 "(add --type fix, --type improve, --type docs ...)", 1)
         # No --type: a subtask is part of its job, so it takes the root's type
         # (a feature's subtasks are 'feat:'). Older roots with no type give no prefix.
+        lab = n.label()
+        if lab and len(lab.split(".")) >= MAX_DEPTH:
+            die(f"{n.code() or lab} is already at the deepest level ({MAX_DEPTH} below the job: 1, 1.1, 1.1.1). "
+                "No subtask goes below it: do this work inside that note's chat as to-do items "
+                "(or, if it is a fix to finished work, add it on the parent note).", 1)
         ttype = ttype or n.root().ttype()
         mo = model_opts(args, ttype, task)
         nums = [int(os.path.basename(c.dir).split("-", 1)[0]) for c in n.children()]
@@ -3009,6 +3019,8 @@ def tree_node(d, label, trash, parent_type="", root_code=""):
                          if e.is_dir() and re.match(r"^\d+-", e.name))
     except OSError:
         entries = []
+    if label and len(label.split(".")) >= MAX_DEPTH:
+        entries = []  # the pane and the tree draw at most MAX_DEPTH levels below a job
     for num, sub in entries:
         k = tree_node(os.path.join(d, sub), f"{label}.{num}" if label else str(num), trash, ttype, root_code)
         if k:

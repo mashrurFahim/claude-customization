@@ -1,6 +1,6 @@
 ---
 name: session-flow
-description: The one fixed, ordered way every session works. Each job gets its own session and a note at <project>/.session-flow-note/<job>/NOTE.md. Subtasks run one at a time, in order, each in its own new session, and a parent session waits until all its subtasks are done. When a job splits, something new comes up, or a fix, revamp or sub-feature is needed, it becomes a subtask. At the token limit a session hands off to a fresh one. Every job has a type, like a Git commit (feat, fix, improve, docs, refactor ... other), and a task code (A1, A2, ... B1), and its chats are named 'feat[A1]: <name>', 'fix[A1|2]: <name>' and so on. A finished session writes its result into its note and its chat is kept to resume later, and results roll up to the root note. Use at the start of any new job, when a message says "Run the session-flow skill", when work needs to split into steps, when a subtask or fix comes up, when any session's work is done (wrap up, close out, hand off, finish, or archive or delete a session), and when a hook says the chat hit the token limit; in any words, or /session-flow.
+description: The one fixed, ordered way every session works. Each job gets its own session and a note at <project>/.session-flow-note/<job>/NOTE.md. Subtasks run one at a time, in order, each in its own new session, and a parent session waits until all its subtasks are done. When a job splits, something new comes up, or a fix, revamp or sub-feature is needed, it becomes a subtask. At the token limit a session hands off to a fresh one. Every job has a type, like a Git commit (feat, fix, improve, docs, refactor ... other), and a task code (A1, A2, ... B1), and its chats are named 'feat[A1]: <name>', 'fix[A1.2]: <name>' and so on. A finished session writes its result into its note and its chat is kept to resume later, and results roll up to the root note. Use at the start of any new job, when a message says "Run the session-flow skill", when work needs to split into steps, when a subtask or fix comes up, when any session's work is done (wrap up, close out, hand off, finish, or archive or delete a session), and when a hook says the chat hit the token limit; in any words, or /session-flow.
 ---
 
 # Session flow
@@ -15,7 +15,7 @@ Header (only flow.py changes it): `job`, `type`, `code`, `status` (pending, work
 
 Write sections with `flow write <note> <section> "<text>"` (or the text on stdin): Result and Gist out are replaced, Work and Handoff are added to. You don't need to read the note file for that. Write for an agent that never saw this chat: facts, paths, decisions, why. No secrets.
 
-Types: feature (`feat`), fix, improve, enhance, refactor, docs, test, perf, style, build, ci, chore, revert, other. Chats are named `feat[A1]: <job>`, `fix[A1|2]: <name>` by a hook.
+Types: feature (`feat`), fix, improve, enhance, refactor, docs, test, perf, style, build, ci, chore, revert, other. Chats are named `feat[A1]: <job>`, `fix[A1.2]: <name>` by a hook.
 
 ## 1. Start
 
@@ -29,11 +29,11 @@ Types: feature (`feat`), fix, improve, enhance, refactor, docs, test, perf, styl
 
 ## 2. Work
 
-Do only this note's Task. Log key steps and decisions in Work (`flow write … Work`), a few lines. Before the first edit, decide: one step, or several? Split when the Task has 2+ parts that each need real work, or one part would take most of a session. Small items (a typo, one line) are done here.
+Do only this note's Task. Log key steps and decisions in Work (`flow write … Work`), a few lines. Before the first edit, decide: one step, or several? Split only when a part would not fit in one session (it would pass the token limit, `flow config token_limit`, e.g. 400K). A subtask is a piece one session can finish, never a granular step; parts that fit together are done here as to-do items. When unsure, don't split.
 
 ## 3. Split into subtasks
 
-When the job splits, something new comes up, or finished work needs a fix, revamp or sub-feature:
+When the job splits (step 2), something new and big comes up, or finished work needs a fix, revamp or sub-feature. Subtasks nest at most 3 levels below a job (1, 1.1, 1.1.1); on a note at the third level `flow add` refuses: do that work in its own chat as to-do items.
 1. In run order: `flow add "<note>" "<step>" [--type <type>] --task "<what, inputs with paths, done when>"`. No `--type`: the root's type. Later items are added at the end (order never changes; if one must run earlier, say so in one line).
    flow.py prints a suggested model and effort for each (from type and size; `--size S|M|L` fixes the size). Never pick one yourself: show the suggestions in your reply; if the user names a model, `flow model "<note>" <opus|sonnet|haiku> [effort]` (or `flow add --model/--effort`). The next chat starts with the pick, else the suggestion.
 2. Write in Work why you split.

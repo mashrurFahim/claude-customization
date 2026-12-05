@@ -2,6 +2,11 @@
 
 Details, decisions and measurements for each version: [docs/all-in-one-design.md](docs/all-in-one-design.md).
 
+## 1.17.0 (2026-12-05)
+- Task codes use dots, not bars: `feat[A1.2.1]` instead of `feat[A1|2|1]`, in chat names, notes, flow.py output, the band and the pane. Codes are worked out from the note folders, so older notes show with dots too.
+- Subtasks nest at most 3 levels below a job (1, 1.1, 1.1.1): `flow add` on a third-level note refuses (do that work in its chat as to-do items), and `flow tree` / the pane draw no deeper.
+- Split less: SKILL.md now says to split only when a part would not fit in one session within the token limit, never into granular steps, and not when unsure.
+
 ## 1.16.0 (2026-12-05)
 - Pane: a new **Task** tab, shown first, with only the job this chat belongs to (a subtask chat shows the job it is under): the job's name and status, its subtasks, and this chat's to-do list right under this chat's row, foldable, done steps struck through and the current one bold.
 - The **This chat** tab is gone: its to-do list moved into Task, and its other sections (helpers, connectors, files, skills, cost) sit below the job as **Chat details**, folded until pressed. `/flow chat` opens Task.

@@ -400,7 +400,7 @@ mkdir -p "$CLAUDE_CONFIG_DIR/session-flow/pending"
 PF="$CLAUDE_CONFIG_DIR/session-flow/pending/$OS_ID.json"
 printf '{"steps":[{"kind":"start","title":"Child one","folder":"%s","prompt":"Run the session-flow skill. Your note: %s","note":"%s","id":"start-1"},{"kind":"wake","title":"root","folder":"%s","prompt":"wake","note":"%s","session":"%s","id":"wake-2"},{"kind":"delete","title":"x","id":"delete-3"}]}' "$T/os" "$OC" "$OC" "$T/os" "$OR" "$OS_ID" > "$PF"
 out=$(FLOW_MANUAL=1 $FLOW open-step start-1 --session $OS_ID 2>&1); rc=$?
-[ $rc = 3 ] && echo "$out" | grep -q "MANUAL STEP" && echo "$out" | grep -q "cd .* && claude --name 'feat\[A1|1\]: Child one' --model 'opus' --effort 'medium' 'Run the session-flow skill" && ok "open-step: manual mode exits 3 with the command (chat named, model passed)" || bad "open-step manual ($rc): $out"
+[ $rc = 3 ] && echo "$out" | grep -q "MANUAL STEP" && echo "$out" | grep -q "cd .* && claude --name 'feat\[A1.1\]: Child one' --model 'opus' --effort 'medium' 'Run the session-flow skill" && ok "open-step: manual mode exits 3 with the command (chat named, model passed)" || bad "open-step manual ($rc): $out"
 out=$(FLOW_DRY=0 FLOW_MANUAL=1 $FLOW open-step start-1 --session $OS_ID 2>&1)
 [ "$(python3 -c "import json; print(len(json.load(open('$PF'))['steps']))")" = 3 ] && ok "open-step: a manual step is not saved twice" || bad "open-step saved a duplicate step"
 out=$(CLAUDE_CODE_ENTRYPOINT= $FLOW config opener tmux >/dev/null; TMUX=1 $FLOW open-step start-1 --session $OS_ID 2>&1); rc=$?
@@ -496,8 +496,8 @@ I1=$($FLOW add "$I" "Cache themes"); has "$I1" "^type: improve$" "type: an impro
 $FLOW add "$F" "Bad child" --type bogus >/dev/null 2>&1 && bad "type: add refused with a bad --type" || ok "type: add refused with a bad --type"
 nm() { python3 -c "import sys; sys.path.insert(0, '$HERE'); import flow; print(flow.Note('$1').session_name())"; }
 [ "$(nm "$F")" = "feat[A1]: Dark mode" ] && ok "name: feature root is 'feat[A1]: <job>'" || bad "name feat: $(nm "$F")"
-[ "$(nm "$F1")" = "feat[A1|1]: Toggle in settings" ] && ok "name: feature subtask is 'feat[A1|1]: <name>'" || bad "name feat child: $(nm "$F1")"
-[ "$(nm "$F2")" = "fix[A1|2]: Toggle forgets choice" ] && ok "name: fix is 'fix[A1|2]: <name>'" || bad "name fix: $(nm "$F2")"
+[ "$(nm "$F1")" = "feat[A1.1]: Toggle in settings" ] && ok "name: feature subtask is 'feat[A1.1]: <name>'" || bad "name feat child: $(nm "$F1")"
+[ "$(nm "$F2")" = "fix[A1.2]: Toggle forgets choice" ] && ok "name: fix is 'fix[A1.2]: <name>'" || bad "name fix: $(nm "$F2")"
 [ "$(nm "$I")" = "improve[A2]: Faster load" ] && ok "name: improvement is 'improve[A2]: <name>'" || bad "name improve: $(nm "$I")"
 OLD="$T/types/.session-flow-note/old/NOTE.md"; mkdir -p "$(dirname "$OLD")"
 printf -- '---\njob: Old job\nstatus: working\nsession: \n---\n# Old job\n\n## Task\nx\n' > "$OLD"
@@ -507,11 +507,11 @@ OC=$($FLOW add "$OLD" "Old child"); has "$OC" "^type: $" "type: an older root gi
 # Terminal openers pass the name with claude --name; manual steps show it too.
 $FLOW config opener iterm >/dev/null
 out=$(CLAUDE_CODE_ENTRYPOINT=cli $FLOW split "$F" 2>&1)
-echo "$out" | grep -q "claude --session-id [0-9a-f-]* --name .*feat\\[A1|1\\]: Toggle in settings" && ok "name: the terminal opener runs claude --name" || bad "name opener: $out"
+echo "$out" | grep -q "claude --session-id [0-9a-f-]* --name .*feat\\[A1.1\\]: Toggle in settings" && ok "name: the terminal opener runs claude --name" || bad "name opener: $out"
 $FLOW config opener --unset >/dev/null
 sub "$F" '^status: .*' 'status: working'
 out=$(FLOW_MANUAL=1 $FLOW split "$F" 2>&1)
-echo "$out" | grep -q "claude --name 'feat\[A1|1\]: Toggle in settings'" && ok "name: the manual step's terminal command names the chat" || bad "name manual: $out"
+echo "$out" | grep -q "claude --name 'feat\[A1.1\]: Toggle in settings'" && ok "name: the manual step's terminal command names the chat" || bad "name manual: $out"
 # hook-title: names a chat that owns a note; quiet for other chats.
 ht() { python3 -c "import json,sys; print(json.dumps({'hook_event_name': sys.argv[1], 'session_id': sys.argv[2], 'cwd': sys.argv[3], 'prompt': sys.argv[4]}))" "$@" | $FLOW hook-title; }
 out=$(ht SessionStart 40404040-4040-4040-4040-404040404040 "$TY" "")
@@ -519,7 +519,7 @@ echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin)['hookSpecificO
 [ -z "$(ht UserPromptSubmit 40404040-4040-4040-4040-404040404040 "$TY" "hello")" ] && ok "hook-title: not again on a later prompt (a name the user gives is kept)" || bad "hook-title repeats"
 out=$(ht UserPromptSubmit 42424242-4242-4242-4242-424242424242 "$T" "Run the session-flow skill. Your note: $F2
 Start this subtask.")
-echo "$out" | grep -q '"sessionTitle": "fix\[A1|2\]: Toggle forgets choice"' && echo "$out" | grep -q '"hookEventName": "UserPromptSubmit"' && ok "hook-title: a first prompt naming a note titles the chat (desktop start)" || bad "hook-title prompt: $out"
+echo "$out" | grep -q '"sessionTitle": "fix\[A1.2\]: Toggle forgets choice"' && echo "$out" | grep -q '"hookEventName": "UserPromptSubmit"' && ok "hook-title: a first prompt naming a note titles the chat (desktop start)" || bad "hook-title prompt: $out"
 out=$(ht UserPromptSubmit 41414141-4141-4141-4141-414141414141 "$TY" "go on")
 echo "$out" | grep -q '"sessionTitle": "improve\[A2\]: Faster load"' && ok "hook-title: once on the first prompt of a chat that owns a note" || bad "hook-title once: $out"
 [ -z "$(ht SessionStart 43434343-4343-4343-4343-434343434343 "$TY" "")" ] && ok "hook-title: quiet for a chat with no note" || bad "hook-title no note"
@@ -622,7 +622,7 @@ out=$($FLOW finish "$QF")
 echo "$out" | grep -q "ROLLED UP" && ! echo "$out" | grep -q "JOB COMPLETE\|DRY wake" && ok "fix on a finished root: rolls up, no wake" || bad "fix root finish: $out"
 # start (the pane's Start chat) works on a pending fix under a done note.
 QG=$($FLOW add "$Q" "Second typo" --type fix)
-out=$($FLOW start "$QG" --desktop 2>&1); [ $? -eq 3 ] && echo "$out" | grep -q '"name": "fix\[A2|2\]: Second typo"' && ok "start: a fix under a done note can be started by hand" || bad "start fix done: $out"
+out=$($FLOW start "$QG" --desktop 2>&1); [ $? -eq 3 ] && echo "$out" | grep -q '"name": "fix\[A2.2\]: Second typo"' && ok "start: a fix under a done note can be started by hand" || bad "start fix done: $out"
 
 # Guided sidebar steps: in the desktop app, claiming a note leaves the one manual sidebar step.
 mkdir -p "$T/side"; SB="$CLAUDE_CONFIG_DIR/session-flow/pending"
@@ -650,7 +650,7 @@ want = {0: "A1", 8: "A9", 9: "B1", 17: "B9", 233: "Z9", 234: "AA1"}
 assert all(flow.code_for(i) == c for i, c in want.items()), [flow.code_for(i) for i in want]
 assert all(flow.code_index(flow.code_for(i)) == i for i in range(600))
 assert flow.code_index("x1") == -1 and flow.code_index("A0") == -1
-assert flow.full_code("A1", "2.1") == "A1|2|1" and flow.full_code("", "2") == ""
+assert flow.full_code("A1", "2.1") == "A1.2.1" and flow.full_code("", "2") == ""
 PYC
 J1=$($FLOW new "$CD" "One" --type feature); J2=$($FLOW new "$CD" "Two" --type docs)
 for i in 3 4 5 6 7 8 9 10; do JL=$($FLOW new "$CD" "Job $i" --type chore); done
@@ -663,9 +663,16 @@ for t in feat fix improve enhance refactor docs test perf style build ci chore r
   $FLOW new "$CD" "T $t" --type $t >/dev/null 2>&1 || bad "type: --type $t refused"
 done; ok "type: all fourteen types accepted"
 A1=$($FLOW add "$J1" "Part one"); A2=$($FLOW add "$J1" "Part two" --type test); A21=$($FLOW add "$A2" "Deeper" --type perf)
-[ "$(nm "$A1")|$(nm "$A2")|$(nm "$A21")" = "feat[A1|1]: Part one|test[A1|2]: Part two|perf[A1|2|1]: Deeper" ] && ok "code: subtasks follow their position (A1|2|1)" || bad "code children: $(nm "$A1")|$(nm "$A2")|$(nm "$A21")"
+[ "$(nm "$A1")|$(nm "$A2")|$(nm "$A21")" = "feat[A1.1]: Part one|test[A1.2]: Part two|perf[A1.2.1]: Deeper" ] && ok "code: subtasks follow their position (A1.2.1)" || bad "code children: $(nm "$A1")|$(nm "$A2")|$(nm "$A21")"
+# Depth: 3 levels below a job (1, 1.1, 1.1.1); a fourth is refused; old bar codes show as dots.
+A211=$($FLOW add "$A21" "Third level" --type fix 2>/dev/null)
+[ "$(nm "$A211")" = "fix[A1.2.1.1]: Third level" ] && ok "depth: a third-level subtask is allowed (A1.2.1.1)" || bad "depth 3: $(nm "$A211")"
+out=$($FLOW add "$A211" "Fourth level" 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q "deepest level" && echo "$out" | grep -q "to-do items" && ! ls -d "$(dirname "$A211")"/1-* >/dev/null 2>&1 && ok "depth: flow add below level 3 is refused, nothing made" || bad "depth 4 ($rc): $out"
+mkdir -p "$(dirname "$A211")/1-hand-made"; printf -- '---\njob: Hand made\nstatus: pending\n---\n' > "$(dirname "$A211")/1-hand-made/NOTE.md"
 ttj() { $FLOW tree --json "$CD/.session-flow-note" | python3 -c "import json,sys; d=json.load(sys.stdin); jobs={j['name']: j for j in d['projects'][0]['jobs']}; print(eval(sys.argv[1]))" "$1"; }
-[ "$(ttj 'jobs["One"]["code"], jobs["One"]["title"], jobs["One"]["children"][1]["children"][0]["code"], jobs["One"]["children"][1]["children"][0]["title"]')" = "('A1', 'feat[A1]: One', 'A1|2|1', 'perf[A1|2|1]: Deeper')" ] && ok "tree: code and title per note" || bad "tree code: $(ttj 'jobs["One"]["code"], jobs["One"]["title"]')"
+[ "$(ttj 'jobs["One"]["code"], jobs["One"]["title"], jobs["One"]["children"][1]["children"][0]["code"], jobs["One"]["children"][1]["children"][0]["title"]')" = "('A1', 'feat[A1]: One', 'A1.2.1', 'perf[A1.2.1]: Deeper')" ] && ok "tree: code and title per note" || bad "tree code: $(ttj 'jobs["One"]["code"], jobs["One"]["title"]')"
+[ "$(ttj 'len(jobs["One"]["children"][1]["children"][0]["children"][0]["children"])')" = "0" ] && ok "tree: draws at most 3 levels below a job" || bad "tree depth cap"
 # A done note takes any type but feature.
 fill "$A1" Result "Done."; sub "$A1" '^status: .*' 'status: done'
 $FLOW add "$A1" "More" --type feature >/dev/null 2>&1 && bad "done note refuses a feature (codes)" || ok "done note still refuses a feature"

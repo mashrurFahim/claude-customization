@@ -28,7 +28,7 @@ import { ACCENT, BAD, GOOD, INFO, PANE, TITLE, arr, clip, num, obj, plural, str,
 // Each feature has its own section, '[A1] <feature> · YYYY-MM-DD' (its task code and start
 // date), with the mother session and its subtasks nested below; a job of any other type (a
 // standalone fix, improvement, docs ...) is listed under the project with no section. Rows carry
-// the chat name: Git-style prefix and task code (feat[A1]:, fix[A1|2]:, docs[B1]:). Finished
+// the chat name: Git-style prefix and task code (feat[A1]:, fix[A1.2]:, docs[B1]:). Finished
 // sections stay until the user presses Remove section on the section header: that runs
 // `flow.py hide`, which only hides it from the pane (notes and chats are kept); the
 // "N removed" row lists them again with Show section again (`flow.py unhide`).
@@ -59,7 +59,7 @@ const hiddenOpenAtom = atom({ plugin: 'session-flow', key: 'hiddenOpen' } as con
 
 /** Git-style prefix per task type (feature is 'feat'; every other type is its own prefix). */
 const prefixOf = (type: string) => (type === 'feature' ? 'feat' : type)
-/** The chat name: flow.py's title, else built the same way: 'feat[A1|2]: <name>'. */
+/** The chat name: flow.py's title, else built the same way: 'feat[A1.2]: <name>'. */
 export const prefixed = (n: Pick<FlowNode, 'type' | 'name'> & Partial<Pick<FlowNode, 'code' | 'title'>>) => {
   if (n.title) return n.title
   const pre = prefixOf(n.type)

@@ -30,11 +30,11 @@ const TREE = (firstDone: boolean, hidden: Set<string> = new Set()) => ({
       done: firstDone ? 1 : 0,
       sessions: [{ id: SID, iterm: '', verdict: 'waiting' }],
       children: [
-        node({ label: '1', name: 'Build it', code: 'A1|1', note: RUNNING,
+        node({ label: '1', name: 'Build it', code: 'A1.1', note: RUNNING,
           status: firstDone ? 'done' : 'working', verdict: firstDone ? 'finished' : 'running',
           done: firstDone ? 1 : 0, sessions: [{ id: OTHER, iterm: 'TAB', verdict: firstDone ? 'finished' : 'running' }],
-          children: [node({ label: '1.1', type: 'fix', code: 'A1|1|1', name: 'Toggle forgets choice', note: FIX })] }),
-        node({ label: '2', type: 'docs', code: 'A1|2', name: 'Write docs', note: NEXT, startable: firstDone,
+          children: [node({ label: '1.1', type: 'fix', code: 'A1.1.1', name: 'Toggle forgets choice', note: FIX })] }),
+        node({ label: '2', type: 'docs', code: 'A1.2', name: 'Write docs', note: NEXT, startable: firstDone,
           model: { model: 'sonnet', effort: 'low', how: 'suggested', suggested: 'Sonnet 5.5 · low', why: 'docs, M' } }),
       ],
     }), node({
@@ -105,7 +105,7 @@ function engine(on: Parameters<TestBody>[1], runs: string[][], a: Answers = {}) 
     const u = e.argv.indexOf('unhide')
     if (u >= 0) hidden.delete(e.argv[u + 1] ?? '')
     if (h >= 0 || u >= 0) return ran(0, h >= 0 ? 'HIDDEN: x (notes and chats are kept)' : 'SHOWN: x')
-    if (e.argv.includes('model')) return ran(0, 'A1|2 Write docs: Model: Opus 5.5 · medium (picked; suggested Sonnet 5.5 · low).')
+    if (e.argv.includes('model')) return ran(0, 'A1.2 Write docs: Model: Opus 5.5 · medium (picked; suggested Sonnet 5.5 · low).')
     if (e.argv.includes('goto')) return ran(...(a.goto ?? [0, `FOCUSED ${OTHER}`]))
     if (e.argv.includes('start')) return ran(...(a.start ?? [0, 'OPENED 2 Write docs in a new iterm tab (x)']))
     return ran(0)
@@ -238,9 +238,9 @@ test('a feature gets a coded, dated section with its mother session; rows show p
   const all = await texts(ui)
   expect(all).toContain('[A1] The job · 2026-12-01')
   expect(all).toContain('feat[A1]: The job')
-  expect(all).toContain('feat[A1|1]: Build it')
-  expect(all).toContain('fix[A1|1|1]: Toggle forgets choice')
-  expect(all).toContain('docs[A1|2]: Write docs')
+  expect(all).toContain('feat[A1.1]: Build it')
+  expect(all).toContain('fix[A1.1.1]: Toggle forgets choice')
+  expect(all).toContain('docs[A1.2]: Write docs')
   // A standalone fix has no section of its own, and stays listed when finished.
   expect(all).toContain('fix[A2]: Login timeout')
   expect(all).not.toContain('Login timeout · ')
@@ -266,7 +266,7 @@ test('Remove section hides it from the pane only; it can be shown again', async 
 
   const gone = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const after = await texts(gone)
-  expect(after).not.toContain('feat[A1|1]: Build it')
+  expect(after).not.toContain('feat[A1.1]: Build it')
   expect(after).toContain('1 removed from the pane')
   expect(after).toContain('fix[A2]: Login timeout')
   await gone.press({ key: 'tree-hidden' })
@@ -284,7 +284,7 @@ test('Remove section hides it from the pane only; it can be shown again', async 
 
   const back = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const shown = await texts(back)
-  expect(shown).toContain('feat[A1|1]: Build it')
+  expect(shown).toContain('feat[A1.1]: Build it')
   expect(shown).not.toContain('removed from the pane')
   await back.unmount()
 })
@@ -424,8 +424,8 @@ test('the Task tab shows only the job of this chat: its name, status and subtask
   expect(all).toContain('The job')
   expect(all).toContain('Waiting on 2')
   expect(all).toContain('feat[A1] · started 2026-12-01')
-  expect(all).toContain('feat[A1|1]: Build it')
-  expect(all).toContain('docs[A1|2]: Write docs')
+  expect(all).toContain('feat[A1.1]: Build it')
+  expect(all).toContain('docs[A1.2]: Write docs')
   expect(all).not.toContain('Login timeout')
   // This chat is the job's mother chat: its to-do list sits right under the job.
   expect(all).toContain('To-do')
